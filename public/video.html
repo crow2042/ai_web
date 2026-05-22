@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>视频拆帧工具</title>
+    <link rel="stylesheet" href="/video.css" />
+  </head>
+  <body>
+    <header class="video-topbar">
+      <div>
+        <strong>视频拆帧工具</strong>
+        <span>逐帧导出为 PNG，并自动打包为 zip</span>
+      </div>
+      <nav>
+        <a href="/">功能大厅</a>
+        <a href="/image.html">生图工作台</a>
+        <a href="/prompt.html">Prompt 优化器</a>
+      </nav>
+    </header>
+
+    <main class="video-shell">
+      <section class="hero">
+        <p class="eyebrow">VIDEO FRAME EXTRACTOR</p>
+        <h1>上传视频，逐帧导出为 PNG</h1>
+        <p>适合像素角色动作、逐帧动画拆解和素材提取。当前版本会完整逐帧导出并压缩为 zip。</p>
+      </section>
+
+      <section class="panel extractor-panel">
+        <div class="panel-head">
+          <h2>输入</h2>
+          <p>支持一次选择多个视频文件。系统会按顺序逐个拆帧，并为每个视频分别生成 zip。</p>
+        </div>
+
+        <label class="upload-zone" id="videoUploadZone">
+          <input id="videoInput" type="file" accept="video/*" multiple />
+          <strong>选择或拖入多个视频文件</strong>
+          <em>会按顺序逐个处理，每个视频各自产出一个 zip</em>
+        </label>
+
+        <div class="video-file-card hidden" id="videoFileCard">
+          <div>
+            <strong id="videoFileName">未选择视频</strong>
+            <span id="videoFileMeta"></span>
+            <div class="video-file-list" id="selectedVideoList"></div>
+          </div>
+          <button id="clearVideoBtn" class="compact" type="button">清空列表</button>
+        </div>
+
+        <div class="note-box">
+          <p>当前规则</p>
+          <ul>
+            <li>逐帧完整导出，不做抽帧</li>
+            <li>输出格式固定为 PNG</li>
+            <li>最终下载结果为 zip 压缩包</li>
+          </ul>
+        </div>
+
+        <div class="actions">
+          <button id="extractBtn" class="primary" type="button">开始拆帧</button>
+        </div>
+
+        <p class="status" id="videoStatus">等待上传视频</p>
+      </section>
+
+      <section class="panel progress-panel">
+        <div class="panel-head">
+          <h2>进度</h2>
+          <p id="jobSummary">暂无任务</p>
+        </div>
+        <div class="progress-stack">
+          <div class="progress-track">
+            <div class="progress-value" id="progressValue"></div>
+          </div>
+          <div class="progress-meta" id="progressMeta">未开始</div>
+        </div>
+        <div class="result-box" id="resultBox">
+          <div class="placeholder">拆帧完成后，这里会提供 zip 下载入口。</div>
+        </div>
+      </section>
+    </main>
+
+    <script src="/video.js"></script>
+  </body>
+</html>

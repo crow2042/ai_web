@@ -5,12 +5,18 @@ node_modules/
 data/config.json
 data/records.jsonl
 data/generations.jsonl
+data/prompt-records.jsonl
+data/video-jobs/
 data/generated/
 
 # Local deploy artifacts
 ai-image-site-deploy/
 ai-image-site-deploy.zip
+ai-image-site-update.zip
+*-full-workspace-*.zip
 download-test.png
+$dst/
+server_restore_tmp/
 
 # Logs / temp
 *.log

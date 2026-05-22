@@ -2,22 +2,26 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const os = require("os");
+const { spawn } = require("child_process");
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
 const DATA_DIR = path.join(ROOT, "data");
-const GENERATED_DIR = path.join(DATA_DIR, "generated");
+const VIDEO_JOBS_DIR = path.join(DATA_DIR, "video-jobs");
 const CONFIG_FILE = path.join(DATA_DIR, "config.json");
 const LOG_FILE = path.join(DATA_DIR, "generations.jsonl");
 const RECORD_FILE = path.join(DATA_DIR, "records.jsonl");
 
 const sessions = new Map();
 let writeChain = Promise.resolve();
+const videoJobs = new Map();
+let videoQueue = Promise.resolve();
 
 function ensureData() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.mkdirSync(GENERATED_DIR, { recursive: true });
+  fs.mkdirSync(VIDEO_JOBS_DIR, { recursive: true });
   if (!fs.existsSync(CONFIG_FILE)) {
     const salt = crypto.randomBytes(16).toString("hex");
     fs.writeFileSync(
@@ -28,6 +32,177 @@ function ensureData() {
       }, null, 2)
     );
   }
+}
+
+function ensureVideoJob(jobId) {
+  ensureData();
+  const jobDir = path.join(VIDEO_JOBS_DIR, jobId);
+  const framesDir = path.join(jobDir, "frames");
+  fs.mkdirSync(jobDir, { recursive: true });
+  fs.mkdirSync(framesDir, { recursive: true });
+  return { jobDir, framesDir };
+}
+
+function ffmpegExecutable() {
+  if (process.platform === "win32") {
+    const candidates = [
+      path.join(os.homedir(), "Desktop", "ffmpeg-8.1.1-essentials_build", "bin", "ffmpeg.exe"),
+      path.join(os.homedir(), "Desktop", "ffmpeg", "bin", "ffmpeg.exe"),
+      "ffmpeg.exe"
+    ];
+    for (const candidate of candidates) {
+      if (candidate.toLowerCase().endsWith(".exe") && fs.existsSync(candidate)) return candidate;
+    }
+    return "ffmpeg.exe";
+  }
+  return "ffmpeg";
+}
+
+function runCommand(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { ...options, windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk) => { stdout += chunk.toString(); });
+    child.stderr?.on("data", (chunk) => { stderr += chunk.toString(); });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) return resolve({ stdout, stderr });
+      reject(new Error(stderr.trim() || stdout.trim() || `${command} exited with code ${code}`));
+    });
+  });
+}
+
+async function ensureFfmpegAvailable() {
+  await runCommand(ffmpegExecutable(), ["-version"]);
+}
+
+async function zipDirectory(sourceDir, outFile) {
+  const files = await fs.promises.readdir(sourceDir);
+  if (!files.length) throw new Error("没有可打包的帧图片");
+  if (fs.existsSync(outFile)) await fs.promises.unlink(outFile);
+  if (process.platform === "win32") {
+    const command = `Compress-Archive -Path "${path.join(sourceDir, "*")}" -DestinationPath "${outFile}" -Force`;
+    await runCommand("powershell", ["-NoProfile", "-Command", command], { cwd: ROOT });
+    return;
+  }
+  const pythonScript = [
+    "import os, sys, zipfile",
+    "source_dir = sys.argv[1]",
+    "out_file = sys.argv[2]",
+    "with zipfile.ZipFile(out_file, 'w', compression=zipfile.ZIP_DEFLATED) as zf:",
+    "    for name in sorted(os.listdir(source_dir)):",
+    "        full = os.path.join(source_dir, name)",
+    "        if os.path.isfile(full):",
+    "            zf.write(full, arcname=name)"
+  ].join("\n");
+  await runCommand("python3", ["-c", pythonScript, sourceDir, outFile], { cwd: ROOT });
+}
+
+function parseMultipart(req) {
+  return new Promise((resolve, reject) => {
+    const contentType = String(req.headers["content-type"] || "");
+    const match = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
+    if (!match) {
+      reject(new Error("上传请求缺少 boundary"));
+      return;
+    }
+    const boundary = `--${match[1] || match[2]}`;
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > 250 * 1024 * 1024) {
+        reject(new Error("上传视频过大"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const buffer = Buffer.concat(chunks);
+        const binary = buffer.toString("binary");
+        const parts = binary.split(boundary).slice(1, -1);
+        const files = [];
+        for (const part of parts) {
+          const cleaned = part.replace(/^\r\n/, "");
+          const headerEnd = cleaned.indexOf("\r\n\r\n");
+          if (headerEnd < 0) continue;
+          const rawHeaders = cleaned.slice(0, headerEnd);
+          const bodyBinary = cleaned.slice(headerEnd + 4).replace(/\r\n$/, "");
+          const nameMatch = rawHeaders.match(/name="([^"]+)"/i);
+          const fileNameMatch = rawHeaders.match(/filename="([^"]*)"/i);
+          const typeMatch = rawHeaders.match(/Content-Type:\s*([^\r\n]+)/i);
+          const rawFileName = fileNameMatch ? fileNameMatch[1] : "";
+          let decodedFileName = rawFileName;
+          try {
+            decodedFileName = Buffer.from(rawFileName, "latin1").toString("utf8");
+          } catch {}
+          files.push({
+            fieldName: nameMatch ? nameMatch[1] : "",
+            fileName: decodedFileName,
+            contentType: typeMatch ? typeMatch[1].trim() : "application/octet-stream",
+            data: Buffer.from(bodyBinary, "binary")
+          });
+        }
+        resolve(files);
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+async function startVideoExtraction(videoFile) {
+  await ensureFfmpegAvailable();
+  const jobId = crypto.randomUUID();
+  const { jobDir, framesDir } = ensureVideoJob(jobId);
+  const ext = path.extname(videoFile.fileName || ".mp4") || ".mp4";
+  const inputPath = path.join(jobDir, `input${ext}`);
+  const zipPath = path.join(jobDir, "frames.zip");
+  await fs.promises.writeFile(inputPath, videoFile.data);
+
+  const originalName = String(videoFile.fileName || `video${ext}`).trim() || `video${ext}`;
+  const stem = path.basename(originalName, ext) || "video";
+  const zipName = `${stem}.zip`.replace(/[\\/:*?"<>|]/g, "_");
+
+  const job = {
+    jobId,
+    fileName: originalName,
+    zipName,
+    status: "queued",
+    frameCount: 0,
+    zipPath,
+    zipUrl: "",
+    error: "",
+    createdAt: new Date().toISOString()
+  };
+  videoJobs.set(jobId, job);
+
+  videoQueue = videoQueue.then(async () => {
+    try {
+      job.status = "extracting";
+      await runCommand(ffmpegExecutable(), [
+        "-y",
+        "-i", inputPath,
+        path.join(framesDir, "frame-%06d.png")
+      ], { cwd: jobDir });
+      const frameFiles = (await fs.promises.readdir(framesDir)).filter((name) => /\.png$/i.test(name));
+      job.frameCount = frameFiles.length;
+      if (!job.frameCount) throw new Error("未导出任何帧图片");
+      job.status = "zipping";
+      await zipDirectory(framesDir, zipPath);
+      job.status = "done";
+      job.zipUrl = `/api/video/download?jobId=${encodeURIComponent(jobId)}`;
+    } catch (error) {
+      job.status = "failed";
+      job.error = error.message;
+    }
+  }).catch(() => {});
+
+  return job;
 }
 
 function hashPassword(password, salt) {
@@ -85,6 +260,15 @@ function send(res, status, body, headers = {}) {
 
 function sendJson(res, status, body, headers = {}) {
   send(res, status, body, headers);
+}
+
+function contentDispositionAttachment(fileName) {
+  const original = String(fileName || "download.bin");
+  const asciiFallback = original
+    .replace(/[^\x20-\x7E]/g, "_")
+    .replace(/["\\]/g, "_");
+  const encoded = encodeURIComponent(original);
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
 function getBody(req) {
@@ -166,109 +350,6 @@ function valueList(value) {
   return [String(value)];
 }
 
-function isGptImageModel(model) {
-  return /^gpt-image-/i.test(String(model || ""));
-}
-
-function imageEndpointFor(endpoint, action) {
-  try {
-    const url = new URL(endpoint);
-    const basePath = url.pathname.replace(/\/images?\/(?:generations|edits)\/?$/i, "").replace(/\/$/, "");
-    url.pathname = `${basePath}/images/${action}`;
-    return url.toString();
-  } catch {
-    const base = String(endpoint || "").replace(/\/images?\/(?:generations|edits)\/?$/i, "").replace(/\/$/, "");
-    return `${base}/images/${action}`;
-  }
-}
-
-function dataUrlToFile(dataUrl, index) {
-  const match = String(dataUrl || "").match(/^data:([^;,]+);base64,(.+)$/);
-  if (!match) return null;
-  const mime = match[1] || "image/png";
-  const ext = mime.includes("jpeg") ? "jpg" : mime.includes("webp") ? "webp" : mime.includes("gif") ? "gif" : "png";
-  return {
-    bytes: Buffer.from(match[2], "base64"),
-    mime,
-    name: `reference-${index + 1}.${ext}`
-  };
-}
-
-async function callGptImageEdit(api, prompt, refs, size) {
-  const form = new FormData();
-  form.append("model", api.model);
-  form.append("prompt", prompt);
-  form.append("n", "1");
-  form.append("size", size);
-
-  let imageCount = 0;
-  refs.forEach((ref, index) => {
-    const file = dataUrlToFile(ref, index);
-    if (file) {
-      form.append("image", new Blob([file.bytes], { type: file.mime }), file.name);
-      imageCount += 1;
-    } else if (/^https?:\/\//i.test(ref)) {
-      form.append("image_url", ref);
-      imageCount += 1;
-    }
-  });
-  if (!imageCount) return [];
-
-  const endpoint = imageEndpointFor(api.endpoint, "edits");
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${api.apiKey}` },
-    body: form
-  });
-  const text = await response.text();
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    payload = { raw: text };
-  }
-  if (!response.ok) {
-    throw new Error(payload.error?.message || payload.message || text || `HTTP ${response.status}`);
-  }
-  const directImages = extractImages(payload);
-  return directImages.length ? directImages : await pollGenerationTaskAt(api, payload, endpoint);
-}
-
-async function uploadReferenceImage(api, dataUrl, index) {
-  const file = dataUrlToFile(dataUrl, index);
-  if (!file) return "";
-  const form = new FormData();
-  form.append("file", new Blob([file.bytes], { type: file.mime }), file.name);
-  form.append("purpose", "generation");
-  const response = await fetch(uploadEndpointFor(api.endpoint), {
-    method: "POST",
-    headers: { Authorization: `Bearer ${api.apiKey}` },
-    body: form
-  });
-  const text = await response.text();
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    payload = { raw: text };
-  }
-  if (!response.ok || payload.success === false) {
-    throw new Error(payload.error?.message || payload.message || text || `上传参考图失败 HTTP ${response.status}`);
-  }
-  const url = payload.data?.url || payload.url || payload.image_url;
-  if (!url) throw new Error("参考图上传成功，但未返回图片 URL");
-  return url;
-}
-
-async function getReferenceImageUrls(api, refs) {
-  const urls = [];
-  for (const [index, ref] of refs.entries()) {
-    if (/^https?:\/\//i.test(ref)) urls.push(ref);
-    else if (/^data:image\//i.test(ref)) urls.push(await uploadReferenceImage(api, ref, index));
-  }
-  return urls;
-}
-
 function referencePreviews(names, references) {
   const nameList = String(names || "").split("、");
   return valueList(references).map((_, index) => ({
@@ -278,128 +359,46 @@ function referencePreviews(names, references) {
   }));
 }
 
-function sanitizeReferencePreviews(value, names, references) {
-  const fallback = referencePreviews(names, references);
-  const previews = Array.isArray(value) ? value : [];
-  return fallback.map((item, index) => {
-    const incoming = previews[index] || {};
-    const src = typeof incoming.src === "string" && incoming.src.length <= 200000 ? incoming.src : "";
-    return {
-      name: String(incoming.name || item.name || `参考图 ${index + 1}`),
-      label: String(incoming.label || item.label || `参考图 ${index + 1}`),
-      src
-    };
-  });
-}
-
 function extractImages(result) {
   const images = [];
-  const visit = (value) => {
-    if (!value) return;
-    if (typeof value === "string") {
-      if (/^(https?:\/\/|data:image\/)/i.test(value)) images.push(value);
-      return;
-    }
-    if (Array.isArray(value)) {
-      value.forEach(visit);
-      return;
-    }
-    if (typeof value === "object") {
-      ["url", "image", "image_url", "output_url", "b64_json"].forEach((key) => {
-        if (key === "b64_json" && value[key]) images.push(`data:image/png;base64,${value[key]}`);
-        else visit(value[key]);
-      });
-      ["data", "images", "output", "outputs", "result"].forEach((key) => visit(value[key]));
-    }
-  };
-  visit(result);
-  return [...new Set(images)];
-}
-
-function taskIdFromPayload(payload) {
-  return payload.id || payload.task_id || payload.data?.id || payload.data?.task_id || payload.data?.[0]?.task_id || "";
-}
-
-async function pollGenerationTask(api, payload) {
-  return pollGenerationTaskAt(api, payload, api.endpoint);
-}
-
-async function pollGenerationTaskAt(api, payload, endpoint) {
-  const taskId = taskIdFromPayload(payload);
-  if (!taskId) return [];
-  const statusUrl = `${String(endpoint).replace(/\/$/, "")}/${encodeURIComponent(taskId)}`;
-  for (let i = 0; i < 60; i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    const response = await fetch(statusUrl, { headers: { Authorization: `Bearer ${api.apiKey}` } });
-    const text = await response.text();
-    let result;
-    try {
-      result = JSON.parse(text);
-    } catch {
-      result = { raw: text };
-    }
-    if (!response.ok) throw new Error(result.error?.message || result.message || text || `查询任务失败 HTTP ${response.status}`);
-    const images = extractImages(result);
-    if (images.length) return images;
-    if (result.status === "failed") {
-      throw new Error(result.error?.message || result.fail_reason || result.message || "生成任务失败");
-    }
+  for (const item of Array.isArray(result.data) ? result.data : []) {
+    if (item?.b64_json) images.push(`data:image/png;base64,${item.b64_json}`);
+    else if (item?.url) images.push(item.url);
   }
-  throw new Error("生成任务超时，请稍后在记录中查看或重试");
-}
-
-async function persistGeneratedImages(images) {
-  ensureData();
-  const saved = [];
-  for (const [index, src] of images.entries()) {
-    const match = String(src || "").match(/^data:([^;,]+);base64,(.+)$/);
-    if (!match) {
-      saved.push(src);
-      continue;
-    }
-    const mime = match[1] || "image/png";
-    const ext = mime.includes("jpeg") ? "jpg" : mime.includes("webp") ? "webp" : "png";
-    const fileName = `${Date.now()}-${crypto.randomUUID()}-${index + 1}.${ext}`;
-    await fs.promises.writeFile(path.join(GENERATED_DIR, fileName), Buffer.from(match[2], "base64"));
-    saved.push(`/generated/${fileName}`);
+  for (const item of Array.isArray(result.images) ? result.images : []) {
+    if (typeof item === "string") images.push(item);
+    else if (item?.b64_json) images.push(`data:image/png;base64,${item.b64_json}`);
+    else if (item?.url) images.push(item.url);
   }
-  return saved;
+  if (result.image) images.push(result.image);
+  if (result.url) images.push(result.url);
+  if (result.b64_json) images.push(`data:image/png;base64,${result.b64_json}`);
+  return images;
 }
 
 async function callImageApi(api, prompt, references, count) {
   const outputs = [];
   const refs = valueList(references);
   const total = Math.max(1, Math.min(9, Number(count) || 1));
-  const gptImage = isGptImageModel(api.model);
-  const requestSize = api.size || "1024x1024";
 
   for (let i = 1; i <= total; i += 1) {
     const promptToSend = total > 1
       ? `${prompt}\n生成第 ${i} 张图：保持同一主题和比例，构图、细节和镜头语言做自然变化。`
       : prompt;
-    if (gptImage && refs.length) {
-      outputs.push(...await callGptImageEdit(api, promptToSend, refs, requestSize));
-      continue;
-    }
     const body = {
       model: api.model,
       prompt: promptToSend,
       n: 1,
-      size: requestSize
+      size: api.size || "1024x1024",
+      response_format: "url",
+      stream: false,
+      watermark: true,
+      sequential_image_generation: "disabled"
     };
-    if (!gptImage) {
-      body.response_format = "url";
-      body.stream = false;
-      body.watermark = true;
-      body.sequential_image_generation = "disabled";
-    }
-    if (!gptImage) {
-      if (refs.length === 1) body.image = refs[0];
-      if (refs.length > 1) body.image = refs;
-    }
+    if (refs.length === 1) body.image = refs[0];
+    if (refs.length > 1) body.image = refs;
 
-    const endpoint = gptImage ? imageEndpointFor(api.endpoint, "generations") : api.endpoint;
-    const response = await fetch(endpoint, {
+    const response = await fetch(api.endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json; charset=utf-8",
@@ -417,8 +416,7 @@ async function callImageApi(api, prompt, references, count) {
     if (!response.ok) {
       throw new Error(payload.error?.message || payload.message || text || `HTTP ${response.status}`);
     }
-    const directImages = extractImages(payload);
-    outputs.push(...(directImages.length ? directImages : await pollGenerationTaskAt(api, payload, endpoint)));
+    outputs.push(...extractImages(payload));
   }
 
   if (!outputs.length) throw new Error("API 返回成功，但未找到图片 URL 或 base64 图片字段");
@@ -465,34 +463,7 @@ function serveStatic(req, res) {
   });
 }
 
-function serveGenerated(urlPath, res) {
-  ensureData();
-  const filePath = path.join(GENERATED_DIR, path.basename(urlPath));
-  if (!filePath.startsWith(GENERATED_DIR) || !fs.existsSync(filePath)) return send(res, 404, "Not found");
-  const types = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
-  const content = fs.readFileSync(filePath);
-  res.writeHead(200, {
-    "Content-Type": types[path.extname(filePath).toLowerCase()] || "application/octet-stream",
-    "Cache-Control": "public, max-age=604800",
-    "Content-Length": content.length
-  });
-  res.end(content);
-}
-
 async function downloadImage(url, name, res) {
-  if (/^\/generated\//i.test(String(url || ""))) {
-    const filePath = path.join(GENERATED_DIR, path.basename(url));
-    if (!filePath.startsWith(GENERATED_DIR) || !fs.existsSync(filePath)) return sendJson(res, 404, { error: "图片不存在" });
-    const safeName = String(name || path.basename(filePath)).replace(/[\\/:*?"<>|]/g, "_");
-    const content = fs.readFileSync(filePath);
-    res.writeHead(200, {
-      "Content-Type": "application/octet-stream",
-      "Content-Disposition": `attachment; filename="${encodeURIComponent(safeName)}"`,
-      "Cache-Control": "no-store",
-      "Content-Length": content.length
-    });
-    return res.end(content);
-  }
   if (!/^https?:\/\//i.test(url)) return sendJson(res, 400, { error: "下载地址无效" });
   const response = await fetch(url);
   if (!response.ok) return sendJson(res, 502, { error: `图片下载失败：HTTP ${response.status}` });
@@ -501,27 +472,83 @@ async function downloadImage(url, name, res) {
   const safeName = String(name || "ai-image.png").replace(/[\\/:*?"<>|]/g, "_");
   res.writeHead(200, {
     "Content-Type": response.headers.get("content-type") || "application/octet-stream",
-    "Content-Disposition": `attachment; filename="${encodeURIComponent(safeName)}"`,
+    "Content-Disposition": contentDispositionAttachment(safeName),
     "Cache-Control": "no-store",
     "Content-Length": buffer.length
   });
   res.end(buffer);
 }
 
+function downloadVideoZip(jobId, res) {
+  const job = videoJobs.get(jobId);
+  if (!job || !job.zipPath || !fs.existsSync(job.zipPath)) {
+    return sendJson(res, 404, { error: "??????????????" });
+  }
+  const content = fs.readFileSync(job.zipPath);
+  const fileName = String(job.zipName || `video-frames-${jobId}.zip`).replace(/[\/:*?"<>|]/g, "_");
+  res.writeHead(200, {
+    "Content-Type": "application/zip",
+    "Content-Disposition": contentDispositionAttachment(fileName),
+    "Cache-Control": "no-store",
+    "Content-Length": content.length
+  });
+  res.end(content);
+}
+
 async function route(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
   try {
-    if (req.method === "GET" && url.pathname.startsWith("/generated/")) {
-      return serveGenerated(url.pathname, res);
-    }
-
     if (req.method === "GET" && url.pathname === "/api/models") {
       return sendJson(res, 200, { models: publicApis(readConfig()) });
     }
 
     if (req.method === "GET" && url.pathname === "/api/download") {
       return downloadImage(url.searchParams.get("url"), url.searchParams.get("name"), res);
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/video/status") {
+      const jobId = String(url.searchParams.get("jobId") || "").trim();
+      if (!jobId || !videoJobs.has(jobId)) {
+        return sendJson(res, 404, { error: "?????" });
+      }
+      const job = videoJobs.get(jobId);
+      return sendJson(res, 200, {
+        jobId,
+        fileName: job.fileName || "",
+        zipName: job.zipName || "",
+        status: job.status,
+        frameCount: job.frameCount || 0,
+        zipUrl: job.status === "done" ? job.zipUrl : "",
+        error: job.error || ""
+      });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/video/download") {
+      const jobId = String(url.searchParams.get("jobId") || "").trim();
+      if (!jobId) return sendJson(res, 400, { error: "?? jobId" });
+      return downloadVideoZip(jobId, res);
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/video/extract") {
+      const files = await parseMultipart(req);
+      const videoFiles = files.filter((file) => file.fieldName === "video" && file.data?.length);
+      if (!videoFiles.length) return sendJson(res, 400, { error: "????????????" });
+      const invalid = videoFiles.find((file) => !/^video\//i.test(file.contentType || ""));
+      if (invalid) {
+        return sendJson(res, 400, { error: "?????????" });
+      }
+      const jobs = [];
+      for (const videoFile of videoFiles) {
+        const job = await startVideoExtraction(videoFile);
+        jobs.push({
+          jobId: job.jobId,
+          fileName: job.fileName || "",
+          zipName: job.zipName || "",
+          status: job.status
+        });
+      }
+      return sendJson(res, 200, { jobs });
     }
 
     if (req.method === "POST" && url.pathname === "/api/generate") {
@@ -533,7 +560,6 @@ async function route(req, res) {
       const modelId = String(body.modelId || "").trim();
       const references = valueList(body.reference);
       const referenceName = String(body.referenceName || "").trim();
-      const refPreviews = sanitizeReferencePreviews(body.referencePreviews, referenceName, references);
       const aspect = String(body.aspect || "").trim();
       const count = Math.max(1, Math.min(9, Number(body.count) || 1));
       if (!visitor) return sendJson(res, 400, { error: "请先填写访问者身份" });
@@ -545,8 +571,7 @@ async function route(req, res) {
 
       const startedAt = new Date().toISOString();
       try {
-        const rawImages = await callImageApi(api, prompt, references, count);
-        const images = await persistGeneratedImages(rawImages);
+        const images = await callImageApi(api, prompt, references, count);
         await appendLog({
           time: startedAt,
           visitor,
@@ -556,7 +581,7 @@ async function route(req, res) {
           prompt: originalPrompt || prompt,
           aspect,
           referenceName: referenceName || "无",
-          referencePreviews: refPreviews,
+          referencePreviews: referencePreviews(referenceName, references),
           count: images.length,
           outputs: images,
           status: "success"
@@ -572,7 +597,7 @@ async function route(req, res) {
           prompt: originalPrompt || prompt,
           aspect,
           referenceName: referenceName || "无",
-          referencePreviews: refPreviews,
+          referencePreviews: referencePreviews(referenceName, references),
           count,
           outputs: [],
           status: "failed",
