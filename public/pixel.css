@@ -251,7 +251,8 @@ body {
 }
 
 .zip-summary,
-.pipeline-box {
+.pipeline-box,
+.zip-action-box {
   margin-top: 10px;
   padding: 10px 12px;
   border: 1px solid var(--line);
@@ -260,7 +261,8 @@ body {
 }
 
 .zip-summary strong,
-.pipeline-box strong {
+.pipeline-box strong,
+.zip-action-box strong {
   display: block;
 }
 
@@ -271,6 +273,20 @@ body {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
+}
+
+.zip-action-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.zip-action-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .file-card {
@@ -384,7 +400,8 @@ body {
 }
 
 .zip-summary,
-.pipeline-box {
+.pipeline-box,
+.zip-action-box {
   margin-top: 10px;
   padding: 8px 10px;
   border: 1px solid var(--line);
@@ -393,7 +410,8 @@ body {
 }
 
 .zip-summary strong,
-.pipeline-box strong {
+.pipeline-box strong,
+.zip-action-box strong {
   display: block;
 }
 

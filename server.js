@@ -482,7 +482,7 @@ async function downloadImage(url, name, res) {
 function downloadVideoZip(jobId, res) {
   const job = videoJobs.get(jobId);
   if (!job || !job.zipPath || !fs.existsSync(job.zipPath)) {
-    return sendJson(res, 404, { error: "??????????????" });
+    return sendJson(res, 404, { error: "视频任务不存在，或压缩包尚未生成" });
   }
   const content = fs.readFileSync(job.zipPath);
   const fileName = String(job.zipName || `video-frames-${jobId}.zip`).replace(/[\/:*?"<>|]/g, "_");
@@ -510,7 +510,7 @@ async function route(req, res) {
     if (req.method === "GET" && url.pathname === "/api/video/status") {
       const jobId = String(url.searchParams.get("jobId") || "").trim();
       if (!jobId || !videoJobs.has(jobId)) {
-        return sendJson(res, 404, { error: "?????" });
+        return sendJson(res, 404, { error: "任务不存在" });
       }
       const job = videoJobs.get(jobId);
       return sendJson(res, 200, {
@@ -526,17 +526,17 @@ async function route(req, res) {
 
     if (req.method === "GET" && url.pathname === "/api/video/download") {
       const jobId = String(url.searchParams.get("jobId") || "").trim();
-      if (!jobId) return sendJson(res, 400, { error: "?? jobId" });
+      if (!jobId) return sendJson(res, 400, { error: "缺少 jobId" });
       return downloadVideoZip(jobId, res);
     }
 
     if (req.method === "POST" && url.pathname === "/api/video/extract") {
       const files = await parseMultipart(req);
       const videoFiles = files.filter((file) => file.fieldName === "video" && file.data?.length);
-      if (!videoFiles.length) return sendJson(res, 400, { error: "????????????" });
+      if (!videoFiles.length) return sendJson(res, 400, { error: "请先上传一个视频文件" });
       const invalid = videoFiles.find((file) => !/^video\//i.test(file.contentType || ""));
       if (invalid) {
-        return sendJson(res, 400, { error: "?????????" });
+        return sendJson(res, 400, { error: "仅支持上传视频文件" });
       }
       const jobs = [];
       for (const videoFile of videoFiles) {

@@ -44,6 +44,7 @@
     const isZip = mode === "zip";
     $("singleInputSection").classList.toggle("hidden", isZip);
     $("zipInputSection").classList.toggle("hidden", !isZip);
+    $("zipActionBox").classList.toggle("hidden", !isZip);
     $("singleModeBtn").className = `${isZip ? "ghost" : "primary"} compact`;
     $("zipModeBtn").className = `${isZip ? "primary" : "ghost"} compact`;
     $("applyZipBtn").classList.toggle("hidden", !isZip);
@@ -90,6 +91,57 @@
     return (Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b)) / 3;
   }
 
+  function backgroundSampleSetFromCanvas(canvas) {
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    return [
+      { r: data[0], g: data[1], b: data[2] },
+      (() => {
+        const idx = (canvas.width - 1) * 4;
+        return { r: data[idx], g: data[idx + 1], b: data[idx + 2] };
+      })(),
+      (() => {
+        const idx = ((canvas.height - 1) * canvas.width) * 4;
+        return { r: data[idx], g: data[idx + 1], b: data[idx + 2] };
+      })(),
+      (() => {
+        const idx = ((canvas.height * canvas.width) - 1) * 4;
+        return { r: data[idx], g: data[idx + 1], b: data[idx + 2] };
+      })()
+    ];
+  }
+
+  function cloneCanvas(source) {
+    const next = document.createElement("canvas");
+    next.width = source.width;
+    next.height = source.height;
+    const ctx = next.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(source, 0, 0);
+    return next;
+  }
+
+  function applyExactOrNearbyBackgroundRemoval(canvas, picked, tolerance = 18) {
+    const next = cloneCanvas(canvas);
+    const nextCtx = next.getContext("2d", { willReadFrequently: true });
+    const img = nextCtx.getImageData(0, 0, next.width, next.height);
+    const refs = backgroundSampleSetFromCanvas(next);
+
+    for (let i = 0; i < img.data.length; i += 4) {
+      if (img.data[i + 3] === 0) continue;
+      const current = { r: img.data[i], g: img.data[i + 1], b: img.data[i + 2] };
+      const sameAsPicked = current.r === picked.r && current.g === picked.g && current.b === picked.b;
+      const nearPicked = colorDistance(current, picked) <= tolerance;
+      const nearBackground = refs.some((sample) => colorDistance(current, sample) <= tolerance);
+      const isGreenDominant = current.g >= current.r + 20 && current.g >= current.b + 20;
+      if (sameAsPicked || (nearPicked && nearBackground) || (nearBackground && isGreenDominant)) {
+        img.data[i + 3] = 0;
+      }
+    }
+
+    nextCtx.putImageData(img, 0, 0);
+    return next;
+  }
+
   function quantizeChannel(value, levels) {
     if (levels <= 1) return value;
     const step = 255 / (levels - 1);
@@ -130,21 +182,27 @@
 
   function disableActionButtons() {
     $("downloadPixelBtn").disabled = true;
+    $("downloadZipSideBtn").disabled = true;
     $("undoPixelBtn").disabled = true;
     $("normalizePaletteBtn").disabled = true;
     $("normalizeBackgroundBtn").disabled = true;
     $("removeBgBtn").disabled = true;
     $("applyZipBtn").disabled = true;
+    $("applyZipSideBtn").disabled = true;
   }
 
   function enableActionButtons() {
     const enabled = !!state.pixelCanvas;
-    $("downloadPixelBtn").disabled = state.mode === "zip" ? !state.batchOutputBlob : !enabled || !state.outputBlob;
+    const zipReady = state.mode === "zip" && !!state.batchOutputBlob;
+    const zipCanApply = state.mode === "zip" && state.pipeline.length && state.batchEntries.length;
+    $("downloadPixelBtn").disabled = state.mode === "zip" ? !zipReady : !enabled || !state.outputBlob;
+    $("downloadZipSideBtn").disabled = !zipReady;
     $("undoPixelBtn").disabled = !enabled || state.history.length === 0;
     $("normalizePaletteBtn").disabled = !enabled;
     $("normalizeBackgroundBtn").disabled = !enabled;
     $("removeBgBtn").disabled = !enabled;
-    $("applyZipBtn").disabled = !(state.mode === "zip" && state.pipeline.length && state.batchEntries.length);
+    $("applyZipBtn").disabled = !zipCanApply;
+    $("applyZipSideBtn").disabled = !zipCanApply;
   }
 
   function renderPipeline() {
@@ -721,21 +779,12 @@
     await renderWorkspace(false);
     setStatus(`已精确移除背景色 RGB(${picked.r}, ${picked.g}, ${picked.b})。`);
 
-    recordStep("removeBackground", `去除背景：RGB(${picked.r}, ${picked.g}, ${picked.b})`, (canvas) => {
-      const next = document.createElement("canvas");
-      next.width = canvas.width;
-      next.height = canvas.height;
-      const nextCtx = next.getContext("2d", { willReadFrequently: true });
-      nextCtx.drawImage(canvas, 0, 0);
-      const img = nextCtx.getImageData(0, 0, next.width, next.height);
-      for (let i = 0; i < img.data.length; i += 4) {
-        if (img.data[i] === picked.r && img.data[i + 1] === picked.g && img.data[i + 2] === picked.b) {
-          img.data[i + 3] = 0;
-        }
-      }
-      nextCtx.putImageData(img, 0, 0);
-      return next;
-    }, { color: picked });
+    recordStep(
+      "removeBackground",
+      `去除背景：RGB(${picked.r}, ${picked.g}, ${picked.b})`,
+      (canvas) => applyExactOrNearbyBackgroundRemoval(canvas, picked, 18),
+      { color: picked, tolerance: 18 }
+    );
   }
 
   async function undoLastStep() {
@@ -852,7 +901,9 @@
   $("normalizeBackgroundBtn").addEventListener("click", normalizeBackground);
   $("removeBgBtn").addEventListener("click", beginPickMode);
   $("applyZipBtn").addEventListener("click", applyPipelineToZip);
+  $("applyZipSideBtn").addEventListener("click", applyPipelineToZip);
   $("downloadPixelBtn").addEventListener("click", downloadPng);
+  $("downloadZipSideBtn").addEventListener("click", downloadPng);
   $("showGrid").addEventListener("change", drawGrid);
   workspaceShell.addEventListener("wheel", onWheelZoom, { passive: false });
   workspaceShell.addEventListener("mousedown", beginDrag);

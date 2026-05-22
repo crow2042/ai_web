@@ -46,6 +46,15 @@
               <strong id="zipName">未选择 ZIP</strong>
               <span id="zipMeta"></span>
             </div>
+
+            <div class="zip-action-box hidden" id="zipActionBox">
+              <strong>ZIP 批处理</strong>
+              <p class="zip-action-note">先在第一张模板图上完成转换流程，再覆盖整包并下载结果。</p>
+              <div class="zip-action-grid">
+                <button id="applyZipSideBtn" class="ghost compact" type="button" disabled>覆盖操作</button>
+                <button id="downloadZipSideBtn" class="primary compact" type="button" disabled>下载 ZIP 包</button>
+              </div>
+            </div>
           </div>
 
           <div class="file-card hidden" id="pixelFileCard">
@@ -105,6 +114,7 @@
             <strong>当前流程</strong>
             <div id="pipelineList">暂无记录</div>
           </div>
+
         </section>
       </aside>
 
