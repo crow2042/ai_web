@@ -72,7 +72,6 @@ function Get-CompactRecord($Entry) {
   return [ordered]@{
     time = $Entry.time
     visitor = $Entry.visitor
-    requestMode = $Entry.requestMode
     clientId = $Entry.clientId
     model = $Entry.model
     modelId = $Entry.modelId
@@ -85,31 +84,6 @@ function Get-CompactRecord($Entry) {
     status = $Entry.status
     error = $Entry.error
   }
-}
-
-function Get-ApiRequestMode([string]$Endpoint) {
-  $text = ([string]$Endpoint).ToLowerInvariant()
-  if ($text -match '/images?/(edit|edits)/?$') { return "edit" }
-  return "generation"
-}
-
-function Get-PayloadMessage($Payload, [string]$Fallback = "") {
-  if ($null -eq $Payload) { return $Fallback }
-  if ($Payload.PSObject.Properties["error"] -and $Payload.error) {
-    if ($Payload.error -is [string] -and [string]::IsNullOrWhiteSpace([string]$Payload.error) -eq $false) {
-      return [string]$Payload.error
-    }
-    if ($Payload.error.PSObject.Properties["message"] -and [string]::IsNullOrWhiteSpace([string]$Payload.error.message) -eq $false) {
-      return [string]$Payload.error.message
-    }
-  }
-  if ($Payload.PSObject.Properties["message"] -and [string]::IsNullOrWhiteSpace([string]$Payload.message) -eq $false) {
-    return [string]$Payload.message
-  }
-  if ($Payload.PSObject.Properties["fail_reason"] -and [string]::IsNullOrWhiteSpace([string]$Payload.fail_reason) -eq $false) {
-    return [string]$Payload.fail_reason
-  }
-  return $Fallback
 }
 
 function Get-ReferencePreviews($Names, $References, $IncomingPreviews) {
@@ -250,7 +224,7 @@ function Invoke-GptImageEdit($Api, [string]$Prompt, $Refs, [string]$Size) {
     $text = $response.Content.ReadAsStringAsync().Result
     try { $payload = ($text | ConvertFrom-Json) } catch { $payload = $null }
     if (!$response.IsSuccessStatusCode) {
-      $message = Get-PayloadMessage -Payload $payload -Fallback $text
+      $message = $(if ($payload.error.message) { $payload.error.message } elseif ($payload.message) { $payload.message } else { $text })
       throw $message
     }
     $images = @(Get-ImagesFromPayload $payload)
@@ -278,10 +252,10 @@ function Invoke-UploadReferenceImage($Api, $DataUrl, [int]$Index) {
     $text = $response.Content.ReadAsStringAsync().Result
     try { $payload = ($text | ConvertFrom-Json) } catch { $payload = $null }
     if (!$response.IsSuccessStatusCode -or ($payload -and $payload.success -eq $false)) {
-      $message = Get-PayloadMessage -Payload $payload -Fallback $text
+      $message = $(if ($payload.error.message) { $payload.error.message } elseif ($payload.message) { $payload.message } else { $text })
       throw "上传参考图失败：$message"
     }
-    $url = $(if ($payload -and $payload.PSObject.Properties["data"] -and $payload.data -and $payload.data.PSObject.Properties["url"] -and $payload.data.url) { $payload.data.url } elseif ($payload -and $payload.PSObject.Properties["url"] -and $payload.url) { $payload.url } elseif ($payload -and $payload.PSObject.Properties["image_url"] -and $payload.image_url) { $payload.image_url } else { "" })
+    $url = $(if ($payload.data.url) { $payload.data.url } elseif ($payload.url) { $payload.url } elseif ($payload.image_url) { $payload.image_url } else { "" })
     if (!$url) { throw "参考图上传成功，但未返回图片 URL" }
     return [string]$url
   } finally {
@@ -359,23 +333,8 @@ function Test-Admin($Request) {
 function Get-PublicApis($Config) {
   $items = @()
   foreach ($api in @($Config.apis)) {
-    $requestModes = @()
-    if ($api.requestModes -is [array]) {
-      $requestModes = @($api.requestModes | Where-Object { $_ -in @("generation", "edit") } | ForEach-Object { [string]$_ })
-    } elseif ($api.requestMode) {
-      $requestModes = @([string]$api.requestMode)
-    } elseif ($api.enabled -ne $false) {
-      $requestModes = @(Get-ApiRequestMode ([string]$api.endpoint))
-    }
-    if ($requestModes.Count -gt 0 -and $api.enabled -ne $false) {
-      $items += [ordered]@{
-        id = $api.id
-        name = $api.name
-        model = $api.model
-        size = $(if ($api.size) { $api.size } else { "1024x1024" })
-        requestModes = @($requestModes)
-        requestMode = $requestModes[0]
-      }
+    if ($api.enabled -ne $false) {
+      $items += [ordered]@{ id = $api.id; name = $api.name; model = $api.model; size = $(if ($api.size) { $api.size } else { "1024x1024" }) }
     }
   }
   return $items
@@ -658,7 +617,7 @@ function Wait-GenerationTask($Api, $Payload, $Endpoint = $null) {
     $images = @(Get-ImagesFromPayload $result)
     if ($images.Count -gt 0) { return @($images) }
     if ($result.status -eq "failed") {
-      $message = Get-PayloadMessage -Payload $result -Fallback "生成任务失败"
+      $message = $(if ($result.error.message) { $result.error.message } elseif ($result.fail_reason) { $result.fail_reason } elseif ($result.message) { $result.message } else { "生成任务失败" })
       throw $message
     }
   }
@@ -986,7 +945,6 @@ function Handle-Request($Context) {
         Add-Log ([ordered]@{
           time = $time
           visitor = $visitor
-          requestMode = Get-ApiRequestMode ([string]$api.endpoint)
           clientId = $clientId
           model = $api.name
           modelId = $api.id
@@ -1003,7 +961,6 @@ function Handle-Request($Context) {
         Add-Log ([ordered]@{
           time = $time
           visitor = $visitor
-          requestMode = Get-ApiRequestMode ([string]$api.endpoint)
           clientId = $clientId
           model = $api.name
           modelId = $api.id
@@ -1110,8 +1067,7 @@ function Handle-Request($Context) {
         endpoint = ([string]$body.endpoint).Trim()
         apiKey = ([string]$body.apiKey).Trim()
         size = $(if ($body.size) { ([string]$body.size).Trim() } else { "1024x1024" })
-        requestModes = @(@($body.requestModes) | Where-Object { $_ -in @("generation", "edit") } | ForEach-Object { [string]$_ })
-        enabled = @(@($body.requestModes) | Where-Object { $_ -in @("generation", "edit") }).Count -gt 0
+        enabled = ($body.enabled -ne $false)
       }
       $current = @($config.apis) | Where-Object { $_.id -eq $id } | Select-Object -First 1
       if ($incoming.apiKey -eq "********" -and $current) { $incoming.apiKey = $current.apiKey }

@@ -36,21 +36,6 @@
           <span>支持多人并发提交，后台自动记录生成者与结果。</span>
         </div>
 
-        <div class="mode-stack">
-          <div class="switch-block">
-            <div class="switch-row">
-              <span class="switch-label">生图模式</span>
-              <div class="segmented-switch slider-switch mode-switch" id="requestModeSwitch">
-                <span class="switch-track" aria-hidden="true"></span>
-                <span class="switch-thumb" aria-hidden="true"></span>
-                <span class="switch-shadow" aria-hidden="true"></span>
-                <button id="generationModeBtn" class="switch-btn is-active" type="button" data-mode="generation">generation 生图</button>
-                <button id="editModeBtn" class="switch-btn" type="button" data-mode="edit">edit 改图</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
         <div class="reference-field">
           <div class="reference-head">
             <span>参考图</span>
@@ -65,20 +50,10 @@
           <span class="field-note" id="referenceNote">可选，可在 prompt 中描述“参考图 1”的主体或“参考图 2”的风格。</span>
         </div>
 
-        <div class="prompt-field">
-          <div class="prompt-head">
-            <span>Prompt 输入</span>
-            <div class="segmented-switch slider-switch compact-switch" id="promptFormatSwitch">
-              <span class="switch-track" aria-hidden="true"></span>
-              <span class="switch-thumb" aria-hidden="true"></span>
-              <span class="switch-shadow" aria-hidden="true"></span>
-              <button id="plainPromptBtn" class="switch-btn is-active" type="button" data-format="plain">Prompt</button>
-              <button id="jsonPromptBtn" class="switch-btn" type="button" data-format="json">JSON</button>
-            </div>
-          </div>
+        <label>
+          Prompt
           <textarea id="promptInput" rows="7" placeholder="描述你想生成的画面、风格、光线、构图等"></textarea>
-        </div>
-        <button id="jumpToPromptBtn" class="prompt-helper-btn" type="button">不知道怎么描述prompt？点击跳转进行优化</button>
+        </label>
 
         <div class="model-row">
           <label>
@@ -178,12 +153,7 @@
             <label>API 地址<input id="apiEndpoint" placeholder="图片生成接口地址" /></label>
             <label>API Key<input id="apiKey" type="password" placeholder="保存后会隐藏" /></label>
             <label>尺寸<input id="apiSize" placeholder="1024x1024" /></label>
-            <label class="mode-multi-field">用于模式
-              <div class="mode-multi-box">
-                <label class="mode-check"><input id="apiModeGeneration" type="checkbox" checked /> generation 生图</label>
-                <label class="mode-check"><input id="apiModeEdit" type="checkbox" /> edit 改图</label>
-              </div>
-            </label>
+            <label class="check-row"><input id="apiEnabled" type="checkbox" checked /> 启用</label>
           </div>
           <button type="submit" class="primary compact">保存模型</button>
           <p class="status" id="apiStatus"></p>

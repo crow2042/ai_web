@@ -7,16 +7,6 @@
     <link rel="stylesheet" href="/prompt.css?v=handoff" />
   </head>
   <body>
-    <div class="identity-modal" id="identityModal">
-      <form class="modal-panel" id="identityForm">
-        <div class="modal-mark">AI</div>
-        <h1>请输入访问者身份</h1>
-        <p>名称会记录到每次 Prompt 优化任务中，方便多人同时使用时追踪来源。</p>
-        <input id="visitorName" autocomplete="name" placeholder="例如：张三 / 设计组 A" required />
-        <button type="submit">进入优化器</button>
-      </form>
-    </div>
-
     <header class="prompt-topbar">
       <div>
         <strong>Prompt 优化器</strong>
@@ -37,7 +27,7 @@
       </section>
 
       <section class="prompt-workspace">
-        <section class="panel input-panel">
+        <div class="panel input-panel">
           <div class="panel-head">
             <h2>输入</h2>
             <p>右上角管理员设置可配置 LLM API；主界面选择模型后直接调用。</p>
@@ -53,21 +43,18 @@
             <div class="mode-grid" id="modeGrid">
               <label class="mode-card is-active">
                 <input type="radio" name="mode" value="edit" checked />
-                <strong>改图</strong>
-                <small>保留原图主体与构图，只修改你指定的部分。</small>
-                <span class="mode-output"><strong>输出内容：</strong>1 份 JSON 结构化改图提示词</span>
+                <strong>直接暴力改图</strong>
+                <small>让模型理解原图，并输出改图 JSON + 自然语言。</small>
               </label>
               <label class="mode-card">
                 <input type="radio" name="mode" value="reference" />
-                <strong>参考图生图</strong>
-                <small>只参考风格、材质、构图和氛围，重新生成新图。</small>
-                <span class="mode-output"><strong>输出内容：</strong>1 份自然语言 Prompt + 1 份 JSON 结构化 Prompt</span>
+                <strong>参考图生成类似图片</strong>
+                <small>参考风格、材质、构图和氛围重新生成。</small>
               </label>
               <label class="mode-card">
                 <input type="radio" name="mode" value="text" />
-                <strong>纯文生图</strong>
-                <small>不上传图片，仅根据文本扩写生成自然语言 Prompt。</small>
-                <span class="mode-output"><strong>输出内容：</strong>1 份自然语言 Prompt</span>
+                <strong>文生图</strong>
+                <small>不上传图片，仅根据文本扩写 Prompt。</small>
               </label>
             </div>
           </label>
@@ -79,8 +66,8 @@
                 <option value="1:1">1:1 正方形</option>
                 <option value="16:9" selected>16:9 横向</option>
                 <option value="4:3">4:3 横向</option>
-                <option value="9:16">竖向 16:9</option>
-                <option value="3:4">竖向 4:3</option>
+                <option value="9:16">9:16 竖向</option>
+                <option value="3:4">3:4 竖向</option>
               </select>
             </label>
             <label class="field">
@@ -122,30 +109,24 @@
             <button id="generatePromptBtn" type="button" class="primary">调用模型优化 Prompt</button>
             <button id="resetBtn" type="button" class="ghost">清空</button>
           </div>
-        </section>
+        </div>
 
-        <section class="panel output-panel">
+        <div class="panel output-panel">
           <div class="panel-head">
             <h2>输出</h2>
-            <p id="resultSummary">这里只输出自然语言 Prompt，可直接复制使用。</p>
+            <p id="resultSummary">prompt在这里生成</p>
           </div>
-          <div class="output-box">
-            <textarea id="promptOutput" readonly>prompt在这里生成</textarea>
-          </div>
-          <div class="output-actions">
-            <button id="copyPromptBtn" type="button" class="primary copy-prompt-btn">复制</button>
-            <button id="toggleOutputBtn" type="button" class="json-action-btn" disabled>切换输出</button>
-          </div>
+          <div class="results" id="results"></div>
           <button id="jumpToImageBtn" type="button" class="primary jump-to-image hidden">跳转到生图</button>
-        </section>
+        </div>
 
-        <section class="panel prompt-side-records">
+        <aside class="panel prompt-side-records">
           <div class="card-head">
             <h2>本机记录</h2>
             <button id="refreshLocalPromptRecordsBtn" class="compact" type="button">刷新</button>
           </div>
           <div id="localPromptRecordsList" class="records-list"></div>
-        </section>
+        </aside>
       </section>
     </main>
 
@@ -206,6 +187,19 @@
       </div>
       <div id="promptRecordDetail" class="record-detail"></div>
     </dialog>
+
+    <template id="resultCardTemplate">
+      <article class="result-card">
+        <div class="result-head">
+          <div>
+            <h3></h3>
+            <p></p>
+          </div>
+          <button type="button" class="copy-btn">复制</button>
+        </div>
+        <pre><code></code></pre>
+      </article>
+    </template>
 
     <script src="/prompt.js?v=handoff"></script>
   </body>

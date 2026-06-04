@@ -4,25 +4,11 @@
     images: [],
     llmModels: [],
     llmApis: [],
-    visitor: localStorage.getItem("visitorName") || localStorage.getItem("promptVisitor") || "",
-    clientId: localStorage.getItem("clientId") || localStorage.getItem("aiImageClientId") || crypto.randomUUID(),
+    visitor: localStorage.getItem("promptVisitor") || "",
+    clientId: localStorage.getItem("aiImageClientId") || crypto.randomUUID(),
     lastGeneratedPrompt: "",
-    lastGeneratedJson: "",
-    lastGeneratedMode: "",
-    outputView: "plain",
   };
-  localStorage.setItem("clientId", state.clientId);
   localStorage.setItem("aiImageClientId", state.clientId);
-  const promptRecordCacheKey = `prompt-record-cache:${state.clientId}`;
-  const adminSessionKey = "adminSessionActive";
-  const promptAdminConfigCacheKey = "promptAdminConfigCache";
-  const promptAdminRecordsCacheKey = "promptAdminRecordsCache";
-  const navType = globalThis.performance?.getEntriesByType?.("navigation")?.[0]?.type || "";
-  if (navType === "reload") {
-    sessionStorage.removeItem(adminSessionKey);
-    sessionStorage.removeItem(promptAdminConfigCacheKey);
-    sessionStorage.removeItem(promptAdminRecordsCacheKey);
-  }
 
   const modeGrid = $("modeGrid");
   const imageInput = $("imageInput");
@@ -31,17 +17,12 @@
   const clearImageBtn = $("clearImageBtn");
   const generateBtn = $("generatePromptBtn");
   const resetBtn = $("resetBtn");
+  const results = $("results");
   const resultSummary = $("resultSummary");
-  const promptOutput = $("promptOutput");
-  const copyPromptBtn = $("copyPromptBtn");
-  const toggleOutputBtn = $("toggleOutputBtn");
   const jumpToImageBtn = $("jumpToImageBtn");
+  const template = $("resultCardTemplate");
   const llmModelSelect = $("llmModelSelect");
   const visitorBadge = $("visitorBadge");
-  const outputBox = promptOutput.closest(".output-box");
-  const identityModal = $("identityModal");
-  const identityForm = $("identityForm");
-  const visitorNameInput = $("visitorName");
 
   const adminDialog = $("promptAdminDialog");
   const settingsBtn = $("promptSettingsBtn");
@@ -76,211 +57,33 @@
   }
 
   async function apiFetch(url, options = {}) {
+    const response = await fetch(url, {
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json; charset=utf-8", ...(options.headers || {}) },
+      ...options,
+    });
+    const text = await response.text();
+    let payload = {};
     try {
-      const response = await fetch(url, {
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json; charset=utf-8", ...(options.headers || {}) },
-        ...options,
-      });
-      const text = await response.text();
-      let payload = {};
-      try {
-        payload = text ? JSON.parse(text) : {};
-      } catch {
-        payload = { error: text };
-      }
-      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
-      return payload;
-    } catch (error) {
-      throw error;
+      payload = text ? JSON.parse(text) : {};
+    } catch {
+      payload = { error: text };
     }
-  }
-
-  function syncVisitor(value) {
-    state.visitor = String(value || "").trim();
-    localStorage.setItem("visitorName", state.visitor);
-    localStorage.setItem("promptVisitor", state.visitor);
-    visitorNameInput.value = state.visitor;
-  }
-
-  function showIdentityIfNeeded() {
-    if (state.visitor) {
-      visitorBadge.textContent = `当前访问者：${state.visitor}`;
-      identityModal.classList.add("hidden");
-      return true;
-    }
-    visitorBadge.textContent = "未登记使用者";
-    identityModal.classList.remove("hidden");
-    return false;
+    if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+    return payload;
   }
 
   function ensureVisitor() {
-    if (showIdentityIfNeeded()) return true;
-    visitorNameInput.focus();
-    return false;
-  }
-
-  function showPromptLogin() {
-    loginForm.classList.remove("hidden");
-    adminPanel.classList.add("hidden");
-  }
-
-  function showPromptAdminPanel() {
-    loginForm.classList.add("hidden");
-    adminPanel.classList.remove("hidden");
-  }
-
-  function rememberAdminSession() {
-    sessionStorage.setItem(adminSessionKey, "1");
-  }
-
-  function forgetAdminSession() {
-    sessionStorage.removeItem(adminSessionKey);
-    sessionStorage.removeItem(promptAdminConfigCacheKey);
-    sessionStorage.removeItem(promptAdminRecordsCacheKey);
-  }
-
-  function readSessionCache(key, fallback) {
-    try {
-      const raw = sessionStorage.getItem(key);
-      return raw ? JSON.parse(raw) : fallback;
-    } catch {
-      return fallback;
+    if (!state.visitor) {
+      const name = prompt("请输入使用者名称，用于记录 Prompt 优化来源");
+      state.visitor = String(name || "").trim() || "未命名使用者";
+      localStorage.setItem("promptVisitor", state.visitor);
     }
-  }
-
-  function writeSessionCache(key, value) {
-    sessionStorage.setItem(key, JSON.stringify(value));
-  }
-
-  function hydratePromptAdminCache() {
-    const cachedApis = readSessionCache(promptAdminConfigCacheKey, []);
-    state.llmApis = Array.isArray(cachedApis) ? cachedApis : [];
-    renderLlmApiList();
-
-    const cachedRecords = readSessionCache(promptAdminRecordsCacheKey, []);
-    if (Array.isArray(cachedRecords) && cachedRecords.length) {
-      renderPromptRecords(cachedRecords, promptRecordsList);
-    } else if (promptRecordsList) {
-      promptRecordsList.innerHTML = `<p class="empty-text">点击“刷新记录”加载管理员记录。</p>`;
-    }
+    visitorBadge.textContent = state.visitor;
   }
 
   function currentMode() {
     return document.querySelector('input[name="mode"]:checked')?.value || "edit";
-  }
-
-  function modeLabel(mode) {
-    if (mode === "edit") return "改图";
-    if (mode === "reference") return "参考图生图";
-    if (mode === "text") return "纯文生图";
-    return mode || "-";
-  }
-
-  function splitPromptParts(value) {
-    return String(value || "")
-      .split(/[\n，。；;、,]/)
-      .map((item) => item.trim())
-      .filter(Boolean);
-  }
-
-  function normalizedList(values, fallback = []) {
-    const list = (Array.isArray(values) ? values : [values])
-      .map((item) => String(item || "").trim())
-      .filter(Boolean);
-    return list.length ? list : fallback;
-  }
-
-  function uniqueList(values) {
-    return [...new Set((values || []).map((item) => String(item || "").trim()).filter(Boolean))];
-  }
-
-  function toFeatureList(descriptionParts, preserve, limit = 4) {
-    return uniqueList([...preserve, ...descriptionParts]).slice(0, limit);
-  }
-
-  function buildPromptJson(input, plainPrompt) {
-    const descriptionParts = splitPromptParts(input?.description || plainPrompt);
-    const promptParts = splitPromptParts(plainPrompt);
-    const preserve = normalizedList(input?.preserve, input?.mode === "edit"
-      ? ["主体轮廓不变", "整体构图不变", "原有风格不变"]
-      : ["主体识别度高", "构图完整"]);
-    const negative = normalizedList(input?.negative, ["不要文字", "不要复杂背景", "不要偏离主体"]);
-    const styleList = normalizedList(input?.styleTone ? [input.styleTone] : [], []);
-    const aspectRatio = input?.aspectRatio || "16:9";
-
-    if (input?.mode === "edit") {
-      return {
-        task: "image_edit",
-        goal: input.description || plainPrompt || "根据需求修改原图",
-        keep_unchanged: preserve,
-        edit_area: {
-          target: descriptionParts[0] || "用户指定区域",
-          action: "adjust"
-        },
-        repair_instruction: {
-          area: descriptionParts[0] || "被修改区域周围",
-          fill_with: ["自然延续的结构或材质", "连续光影", "与原图一致的风格"]
-        },
-        style_requirement: uniqueList([...styleList, "干净", "精致", "统一"]),
-        negative_prompt: negative,
-        plain_prompt: plainPrompt
-      };
-    }
-
-    if (input?.mode === "reference") {
-      return {
-        task: "image_generation_with_reference",
-        reference_usage: {
-          use_for: ["参考图的风格质感", "参考图的材质表现", "参考图的配色氛围", "参考图的完成度"],
-          do_not_copy: ["不要照抄参考图角色", "不要照抄参考图结构", "不要保留参考图中的具体装饰或文字"]
-        },
-        generate_target: {
-          subject: descriptionParts[0] || "根据需求生成新主体",
-          theme: input.styleTone || promptParts[0] || "参考图延展设计",
-          core_shape: descriptionParts[1] || "主体轮廓清晰"
-        },
-        design_requirements: {
-          silhouette: preserve,
-          features: toFeatureList(descriptionParts, preserve),
-          expression_or_pose: descriptionParts[2] || input.description || plainPrompt,
-          materials: styleList.length ? styleList : ["参考图质感延展"],
-          effects: uniqueList(promptParts.slice(0, 4))
-        },
-        color_palette: [],
-        composition: {
-          aspect_ratio: aspectRatio,
-          framing: "主体完整，构图饱满，视觉中心明确",
-          background: "背景简洁，不抢主体"
-        },
-        quality_requirements: ["高识别度", "高完成度", "干净精致", "游戏资源质感", "小图标可读性强"],
-        negative_prompt: negative,
-        plain_prompt: plainPrompt
-      };
-    }
-
-    return {
-      task: "image_generation",
-      generate_target: {
-        subject: descriptionParts[0] || "根据需求生成主体",
-        theme: input?.styleTone || promptParts[0] || "按需求生成",
-        core_shape: descriptionParts[1] || "主体轮廓清晰"
-      },
-      design_requirements: {
-        features: toFeatureList(descriptionParts, preserve),
-        materials: styleList,
-        effects: uniqueList(promptParts.slice(0, 4)),
-        expression_or_pose: descriptionParts[2] || input?.description || plainPrompt
-      },
-      composition: {
-        aspect_ratio: aspectRatio,
-        framing: "主体完整，构图饱满，视觉中心明确",
-        background: "背景简洁，不抢主体"
-      },
-      quality_requirements: ["高识别度", "高完成度", "干净精致"],
-      negative_prompt: negative,
-      plain_prompt: plainPrompt
-    };
   }
 
   function updateModeCards() {
@@ -367,6 +170,21 @@
     });
   }
 
+  function addResult(title, subtitle, content) {
+    const node = template.content.firstElementChild.cloneNode(true);
+    node.querySelector("h3").textContent = title;
+    node.querySelector("p").textContent = subtitle || "";
+    node.querySelector("code").textContent = content;
+    node.querySelector(".copy-btn").addEventListener("click", async (event) => {
+      await navigator.clipboard.writeText(content);
+      event.currentTarget.textContent = "已复制";
+      setTimeout(() => {
+        event.currentTarget.textContent = "复制";
+      }, 1200);
+    });
+    results.appendChild(node);
+  }
+
   function getPromptText(cards) {
     return (cards || [])
       .map((card) => String(card.content || "").trim())
@@ -375,97 +193,23 @@
       .trim();
   }
 
-  function plainOutputAvailable() {
-    return state.lastGeneratedMode !== "edit" && Boolean(state.lastGeneratedPrompt);
-  }
-
-  function jsonOutputAvailable() {
-    return state.lastGeneratedMode !== "text" && Boolean(state.lastGeneratedJson);
-  }
-
-  function currentOutputText() {
-    if (state.outputView === "json") return state.lastGeneratedJson || "";
-    return state.lastGeneratedPrompt || "";
-  }
-
-  function setPromptOutput(value = "") {
-    const text = String(value || "").trim();
-    const isEmpty = !text;
-    promptOutput.value = text;
-    outputBox.classList.toggle("is-empty", isEmpty);
-  }
-
-  function updateOutputButtons() {
-    const hasPlain = plainOutputAvailable();
-    const hasJson = jsonOutputAvailable();
-    const canToggle = hasPlain && hasJson;
-    toggleOutputBtn.disabled = !canToggle;
-    if (canToggle) {
-      toggleOutputBtn.textContent = state.outputView === "plain" ? "切换至 JSON" : "切换至自然语言";
-    } else if (hasJson) {
-      toggleOutputBtn.textContent = "仅 JSON";
-    } else if (hasPlain) {
-      toggleOutputBtn.textContent = "仅自然语言";
-    } else {
-      toggleOutputBtn.textContent = "切换输出";
-    }
-
-    copyPromptBtn.disabled = !currentOutputText();
-    jumpToImageBtn.classList.toggle("hidden", !(hasPlain || hasJson));
-    jumpToImageBtn.disabled = !(hasPlain || hasJson);
-  }
-
-  function renderActiveOutput() {
-    if (state.outputView === "json" && !jsonOutputAvailable()) {
-      state.outputView = plainOutputAvailable() ? "plain" : "json";
-    }
-    if (state.outputView === "plain" && !plainOutputAvailable()) {
-      state.outputView = jsonOutputAvailable() ? "json" : "plain";
-    }
-    setPromptOutput(currentOutputText());
-    updateOutputButtons();
-  }
-
-  function flashCopied(button, fallbackText) {
-    button.textContent = "已复制";
-    setTimeout(() => {
-      button.textContent = fallbackText;
-    }, 1200);
-  }
-
   function hideJumpToImage() {
     state.lastGeneratedPrompt = "";
-    state.lastGeneratedJson = "";
-    state.lastGeneratedMode = "";
     jumpToImageBtn.classList.add("hidden");
-    updateOutputButtons();
   }
 
-  function renderCards(cards, input) {
-    state.lastGeneratedMode = input.mode;
+  function renderCards(cards) {
+    results.innerHTML = "";
+    cards.forEach((card) => addResult(card.title, card.subtitle, card.content));
     state.lastGeneratedPrompt = getPromptText(cards);
-    state.lastGeneratedJson = input.mode === "text"
-      ? ""
-      : (state.lastGeneratedPrompt ? JSON.stringify(buildPromptJson(input, state.lastGeneratedPrompt), null, 2) : "");
-    state.outputView = input.mode === "edit" ? "json" : "plain";
-    renderActiveOutput();
-
-    if (!state.lastGeneratedPrompt) {
-      resultSummary.textContent = "没有生成可用 Prompt。";
-    } else if (input.mode === "edit") {
-      resultSummary.textContent = "已生成改图 Prompt，并提供对应 JSON 结构化输出。";
-    } else if (input.mode === "reference") {
-      resultSummary.textContent = "已生成自然语言 Prompt，并提供对应 JSON 结构化输出。";
-    } else {
-      resultSummary.textContent = "已生成自然语言 Prompt。";
-    }
+    resultSummary.textContent = state.lastGeneratedPrompt ? "prompt在这里生成" : "没有生成可用 Prompt。";
     jumpToImageBtn.classList.toggle("hidden", !state.lastGeneratedPrompt);
   }
 
   async function generate() {
-    if (!ensureVisitor()) return;
+    ensureVisitor();
     const input = readInputs();
-    setPromptOutput("");
+    results.innerHTML = "";
     hideJumpToImage();
 
     if (!input.modelId) {
@@ -489,14 +233,9 @@
         method: "POST",
         body: JSON.stringify(input),
       });
-      renderCards(data.cards || [], input);
+      renderCards(data.cards || []);
       await loadLocalPromptRecords();
     } catch (error) {
-      state.lastGeneratedPrompt = "";
-      state.lastGeneratedJson = "";
-      state.lastGeneratedMode = "";
-      setPromptOutput("");
-      updateOutputButtons();
       resultSummary.textContent = error.message;
     } finally {
       generateBtn.disabled = false;
@@ -505,70 +244,26 @@
   }
 
   function resetInput() {
-    ["styleTone", "description", "preserve", "negative"].forEach((id) => {
-      $(id).value = "";
+    document.querySelectorAll("textarea, input[type='text']").forEach((item) => {
+      item.value = "";
     });
     state.images = [];
     imageInput.value = "";
-    setPromptOutput("");
-    state.lastGeneratedPrompt = "";
-    state.lastGeneratedJson = "";
-    state.lastGeneratedMode = "";
-    state.outputView = "plain";
-    resultSummary.textContent = "根据任务模式，这里会输出自然语言 Prompt 或对应 JSON。";
+    results.innerHTML = "";
+    resultSummary.textContent = "prompt在这里生成";
     hideJumpToImage();
-    renderImageThumbs();
-    updateOutputButtons();
-  }
-
-  function importPendingPromptTask() {
-    const raw = sessionStorage.getItem("pendingPromptTask") || localStorage.getItem("pendingPromptTask");
-    if (!raw) return;
-    sessionStorage.removeItem("pendingPromptTask");
-    localStorage.removeItem("pendingPromptTask");
-
-    let task = null;
-    try {
-      task = JSON.parse(raw);
-    } catch {
-      return;
-    }
-
-    const mode = String(task.mode || "");
-    const targetMode = mode === "edit" || mode === "reference" || mode === "text"
-      ? mode
-      : (Array.isArray(task.images) && task.images.length ? "reference" : "text");
-    const modeInput = document.querySelector(`input[name="mode"][value="${targetMode}"]`);
-    if (modeInput) modeInput.checked = true;
-    updateModeCards();
-
-    const description = String(task.description || "").trim();
-    if (description) {
-      $("description").value = description;
-    }
-
-    const images = Array.isArray(task.images) ? task.images : [];
-    state.images = images
-      .map((image, index) => ({
-        name: image?.name || `参考图 ${index + 1}.png`,
-        dataUrl: image?.data || image?.dataUrl || "",
-      }))
-      .filter((image) => String(image.dataUrl).startsWith("data:image/"));
     renderImageThumbs();
   }
 
   function jumpToImagePage() {
-    const prompt = currentOutputText();
-    if (!prompt) return;
-    const requestMode = state.lastGeneratedMode === "edit" ? "edit" : "generation";
-    sessionStorage.setItem("pendingImageTask", JSON.stringify({
-      prompt,
-      requestMode,
-      promptFormat: state.outputView,
+    if (!state.lastGeneratedPrompt) return;
+    localStorage.setItem("pendingImageTask", JSON.stringify({
+      prompt: state.lastGeneratedPrompt,
       images: state.images.map((image, index) => ({
         name: image.name || `参考图 ${index + 1}.png`,
         data: image.dataUrl,
       })),
+      createdAt: new Date().toISOString(),
     }));
     window.location.href = "/image.html";
   }
@@ -576,11 +271,7 @@
   async function loadAdminConfig() {
     const data = await apiFetch("/api/admin/llm-config");
     state.llmApis = data.llmApis || [];
-    writeSessionCache(promptAdminConfigCacheKey, state.llmApis);
     renderLlmApiList();
-    if (promptRecordsList && !promptRecordsList.children.length) {
-      promptRecordsList.innerHTML = `<p class="empty-text">点击“刷新记录”加载管理员记录。</p>`;
-    }
   }
 
   function renderLlmApiList() {
@@ -645,63 +336,21 @@
   async function loadPromptRecords() {
     promptRecordsList.innerHTML = `<p class="empty-text">加载中...</p>`;
     try {
-      const records = (await apiFetch("/api/admin/prompt-records")).records || [];
-      writeSessionCache(promptAdminRecordsCacheKey, records);
-      renderPromptRecords(records, promptRecordsList);
+      const data = await apiFetch("/api/admin/prompt-records");
+      renderPromptRecords(data.records || [], promptRecordsList);
     } catch (error) {
       promptRecordsList.innerHTML = `<p class="empty-text">${error.message}</p>`;
     }
   }
 
-  function summarizePromptRecord(record) {
-    return {
-      time: record.time,
-      visitor: record.visitor,
-      mode: record.mode,
-      model: record.model,
-      status: record.status,
-      description: record.description,
-      error: record.error,
-      _cached: true,
-    };
-  }
-
-  function readPromptRecordCache() {
-    try {
-      const raw = localStorage.getItem(promptRecordCacheKey);
-      const records = raw ? JSON.parse(raw) : [];
-      return Array.isArray(records) ? records : [];
-    } catch {
-      return [];
-    }
-  }
-
-  function writePromptRecordCache(records) {
-    const summaries = (records || [])
-      .slice()
-      .sort((a, b) => new Date(b.time || 0) - new Date(a.time || 0))
-      .slice(0, 40)
-      .map(summarizePromptRecord);
-    localStorage.setItem(promptRecordCacheKey, JSON.stringify(summaries));
-  }
-
-  async function loadLocalPromptRecords(options = {}) {
+  async function loadLocalPromptRecords() {
     if (!localPromptRecordsList) return;
-    const cachedRecords = options.preferCache ? readPromptRecordCache() : [];
-    if (cachedRecords.length) {
-      renderPromptRecords(cachedRecords, localPromptRecordsList);
-    } else {
-      localPromptRecordsList.innerHTML = `<p class="empty-text">加载中...</p>`;
-    }
+    localPromptRecordsList.innerHTML = `<p class="empty-text">加载中...</p>`;
     try {
       const data = await apiFetch(`/api/prompt-records?clientId=${encodeURIComponent(state.clientId)}`);
-      const records = data.records || [];
-      writePromptRecordCache(records);
-      renderPromptRecords(records, localPromptRecordsList);
+      renderPromptRecords(data.records || [], localPromptRecordsList);
     } catch (error) {
-      if (!cachedRecords.length) {
-        localPromptRecordsList.innerHTML = `<p class="empty-text">${error.message}</p>`;
-      }
+      localPromptRecordsList.innerHTML = `<p class="empty-text">${error.message}</p>`;
     }
   }
 
@@ -717,12 +366,11 @@
     sorted.slice(0, 80).forEach((record) => {
       const item = document.createElement("div");
       item.className = "record-item prompt-record-item";
-      const isCached = Boolean(record._cached);
+      const count = Array.isArray(record.cards) ? record.cards.length : 0;
       item.innerHTML = `
           <div class="record-meta">
             <div class="record-badges">
               <span class="badge user-badge">${escapeHtml(record.visitor || "未知")}</span>
-              <span class="badge mode-badge">${escapeHtml(modeLabel(record.mode))}</span>
               <span class="badge time-badge">${escapeHtml(record.time ? new Date(record.time).toLocaleString() : "-")}</span>
               <span class="badge ${record.status === "success" ? "success-badge" : "failed-badge"}">${record.status === "success" ? "成功" : "失败"}</span>
             </div>
@@ -735,27 +383,22 @@
         </div>
       `;
       const buttons = item.querySelectorAll(".record-actions button");
-      buttons[0].disabled = isCached;
-      buttons[1].disabled = isCached;
-      if (isCached) {
-        buttons[0].title = "正在后台加载详情";
-        buttons[1].title = "正在后台加载详情";
-      } else {
-        buttons[0].addEventListener("click", () => showPromptRecordInput(record));
-        buttons[1].addEventListener("click", () => showPromptRecordOutput(record));
-      }
+      buttons[0].addEventListener("click", () => showPromptRecordInput(record));
+      buttons[1].addEventListener("click", () => showPromptRecordOutput(record));
       list.appendChild(item);
     });
   }
 
   function detailCard(title, content) {
-    const rawContent = String(content || "-");
+    const id = `copy-${crypto.randomUUID()}`;
     return `
       <section class="detail-card">
         <div class="detail-head">
           <h3>${escapeHtml(title)}</h3>
+          <button type="button" class="compact copy-detail-btn" data-copy-id="${id}">复制</button>
         </div>
-        <pre><code>${escapeHtml(rawContent)}</code></pre>
+        <textarea id="${id}" class="copy-source" hidden>${escapeHtml(content || "-")}</textarea>
+        <pre><code>${escapeHtml(content || "-")}</code></pre>
       </section>
     `;
   }
@@ -773,7 +416,7 @@
         `使用者：${record.visitor || "-"}`,
         `时间：${record.time ? new Date(record.time).toLocaleString() : "-"}`,
         `模型：${record.model || record.modelId || "-"}`,
-        `模式：${modeLabel(record.mode)}`,
+        `模式：${record.mode || "-"}`,
         `比例：${record.aspectRatio || "-"}`,
         `风格：${record.styleTone || "-"}`
       ].join("\n")),
@@ -785,62 +428,30 @@
     recordDialog.showModal();
   }
 
+  recordDetail.addEventListener("click", async (event) => {
+    const button = event.target.closest(".copy-detail-btn");
+    if (!button) return;
+    const source = document.getElementById(button.dataset.copyId);
+    await navigator.clipboard.writeText(source?.value || "");
+    button.textContent = "已复制";
+    setTimeout(() => {
+      button.textContent = "复制";
+    }, 1200);
+  });
+
   function showPromptRecordOutput(record) {
     recordDialogTitle.textContent = "输出结果";
     const cards = Array.isArray(record.cards) ? record.cards : [];
     if (!cards.length) {
       recordDetail.innerHTML = detailCard(record.status === "failed" ? "失败原因" : "输出结果", record.error || "没有可查看的输出结果。");
     } else {
-      const plainText = getPromptText(cards) || "没有可查看的输出结果。";
-      const jsonText = record.mode === "text"
-        ? ""
-        : JSON.stringify(buildPromptJson({
-          mode: record.mode,
-          description: record.description,
-          preserve: record.preserve,
-          negative: record.negative,
-          styleTone: record.styleTone,
-          aspectRatio: record.aspectRatio
-        }, plainText), null, 2);
-      recordDetail.innerHTML = [
-        detailCard("自然语言 Prompt", plainText),
-        ...(jsonText ? [detailCard("JSON 输出", jsonText)] : [])
-      ].join("");
+      recordDetail.innerHTML = cards.map((card, index) => detailCard(card.title || `输出 ${index + 1}`, card.content || "")).join("");
     }
     recordDialog.showModal();
   }
 
-  settingsBtn.addEventListener("click", async () => {
-    adminDialog.showModal();
-    if (sessionStorage.getItem(adminSessionKey) === "1") {
-      showPromptAdminPanel();
-      loginStatus.textContent = "";
-      const cachedApis = readSessionCache(promptAdminConfigCacheKey, []);
-      const cachedRecords = readSessionCache(promptAdminRecordsCacheKey, []);
-      hydratePromptAdminCache();
-      if (!Array.isArray(cachedApis) || !cachedApis.length) {
-        loadAdminConfig().catch(() => {
-          forgetAdminSession();
-          showPromptLogin();
-          loginStatus.textContent = "登录已失效，请重新登录。";
-        });
-      }
-      if (!Array.isArray(cachedRecords) || !cachedRecords.length) {
-        loadPromptRecords().catch(() => {});
-      }
-      return;
-    }
-    showPromptLogin();
-    loginStatus.textContent = "";
-  });
+  settingsBtn.addEventListener("click", () => adminDialog.showModal());
   closeAdminBtn.addEventListener("click", () => adminDialog.close());
-  identityForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const name = visitorNameInput.value.trim();
-    if (!name) return;
-    syncVisitor(name);
-    showIdentityIfNeeded();
-  });
   loginForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     loginStatus.textContent = "登录中...";
@@ -850,23 +461,13 @@
         body: JSON.stringify({
           username: $("promptAdminUser").value,
           password: $("promptAdminPass").value,
-        })
+        }),
       });
-      rememberAdminSession();
-      showPromptAdminPanel();
-      hydratePromptAdminCache();
-      loginStatus.textContent = "";
-      llmApiStatus.textContent = "正在加载模型配置...";
-      loadAdminConfig().then(() => {
-        llmApiStatus.textContent = "";
-      }).catch((error) => {
-        forgetAdminSession();
-        showPromptLogin();
-        loginStatus.textContent = error.message;
-      });
-      if (!readSessionCache(promptAdminRecordsCacheKey, []).length) {
-        promptRecordsList.innerHTML = `<p class="empty-text">点击“刷新记录”加载管理员记录。</p>`;
-      }
+      loginStatus.textContent = "登录成功。";
+      loginForm.classList.add("hidden");
+      adminPanel.classList.remove("hidden");
+      await loadAdminConfig();
+      await loadPromptRecords();
     } catch (error) {
       loginStatus.textContent = error.message;
     }
@@ -887,18 +488,6 @@
   $("refreshPromptRecordsBtn").addEventListener("click", loadPromptRecords);
   $("refreshLocalPromptRecordsBtn").addEventListener("click", loadLocalPromptRecords);
   $("closePromptRecordBtn").addEventListener("click", () => recordDialog.close());
-  copyPromptBtn.addEventListener("click", async () => {
-    const text = promptOutput.value.trim();
-    if (!text) return;
-    await navigator.clipboard.writeText(text);
-    flashCopied(copyPromptBtn, "复制");
-  });
-  toggleOutputBtn.addEventListener("click", () => {
-    if (!plainOutputAvailable() || !jsonOutputAvailable()) return;
-    state.outputView = state.outputView === "plain" ? "json" : "plain";
-    renderActiveOutput();
-  });
-  jumpToImageBtn.addEventListener("click", jumpToImagePage);
 
   modeGrid.addEventListener("change", updateModeCards);
   imageInput.addEventListener("change", () => addImages(imageInput.files));
@@ -924,13 +513,10 @@
 
   generateBtn.addEventListener("click", generate);
   resetBtn.addEventListener("click", resetInput);
+  jumpToImageBtn.addEventListener("click", jumpToImagePage);
 
-  syncVisitor(state.visitor);
+  ensureVisitor();
   updateModeCards();
-  setPromptOutput("");
-  updateOutputButtons();
-  showIdentityIfNeeded();
-  importPendingPromptTask();
   loadLlmModels();
-  loadLocalPromptRecords({ preferCache: true });
+  loadLocalPromptRecords();
 })();

@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>像素处理工具</title>
+    <link rel="stylesheet" href="/pixel.css?v=region-tools" />
+  </head>
+  <body>
+    <header class="pixel-topbar">
+      <div class="brand">
+        <strong>Pixel Snap Tool</strong>
+        <span>支持单图精修与 ZIP 批量处理</span>
+      </div>
+      <nav>
+        <a href="/">功能大厅</a>
+      </nav>
+    </header>
+
+    <main class="pixel-layout">
+      <aside class="left-panel">
+        <section class="panel settings-panel">
+          <h2>处理模式</h2>
+          <div class="mode-switch">
+            <button id="singleModeBtn" class="primary compact" type="button">单图模式</button>
+            <button id="zipModeBtn" class="ghost compact" type="button">ZIP 批量模式</button>
+          </div>
+
+          <div id="singleInputSection">
+            <h2>导入图片</h2>
+            <label class="upload-zone" id="pixelUploadZone">
+              <input id="pixelInput" type="file" accept="image/*" />
+              <strong>上传图片</strong>
+              <em>支持 PNG / JPG / JPEG / WEBP</em>
+            </label>
+          </div>
+
+          <div id="zipInputSection" class="hidden">
+            <h2>导入 ZIP</h2>
+            <label class="upload-zone" id="zipUploadZone">
+              <input id="zipInput" type="file" accept=".zip,application/zip" />
+              <strong>上传 ZIP 包</strong>
+              <em>读取第 1 张图作为模板，后续整包复用处理流程</em>
+            </label>
+
+            <div class="zip-summary hidden" id="zipSummary">
+              <strong id="zipName">未选择 ZIP</strong>
+              <span id="zipMeta"></span>
+            </div>
+
+            <div class="zip-action-box hidden" id="zipActionBox">
+              <strong>ZIP 批处理</strong>
+              <p class="zip-action-note">先在模板图上完成处理流程，再覆盖整包并下载结果。</p>
+              <div class="zip-action-grid">
+                <button id="applyZipSideBtn" class="ghost compact" type="button" disabled>覆盖操作</button>
+                <button id="downloadZipSideBtn" class="primary compact" type="button" disabled>下载 ZIP 包</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="file-card hidden" id="pixelFileCard">
+            <div>
+              <strong id="pixelFileName">未选择文件</strong>
+              <span id="pixelFileMeta"></span>
+            </div>
+            <button id="clearPixelBtn" class="ghost compact" type="button">清空</button>
+          </div>
+
+          <h2>转换设置</h2>
+
+          <label class="field">
+            <span>经典分辨率</span>
+            <select id="resolutionPreset">
+              <option value="32x32">32 × 32</option>
+              <option value="48x48">48 × 48</option>
+              <option value="64x64" selected>64 × 64</option>
+              <option value="96x96">96 × 96</option>
+              <option value="128x128">128 × 128</option>
+              <option value="256x256">256 × 256</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>调色板上限</span>
+            <select id="paletteLimit">
+              <option value="0" selected>不限制</option>
+              <option value="8">8 色</option>
+              <option value="16">16 色</option>
+              <option value="24">24 色</option>
+              <option value="32">32 色</option>
+              <option value="48">48 色</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>采样方式</span>
+            <select id="samplingMode">
+              <option value="center" selected>中心采样</option>
+              <option value="average">区域平均</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>背景容差精度</span>
+            <div class="tolerance-row">
+              <input id="bgTolerance" type="range" min="0" max="1200" step="1" value="240" />
+              <input id="bgToleranceInput" type="number" min="0" max="1200" step="1" value="240" />
+            </div>
+            <small id="bgToleranceValue">240 · 判定 24.0</small>
+            <em class="field-note">支持更细的容差输入，例如 771 表示 77.1。</em>
+          </label>
+
+          <div class="pick-status" id="pickStatus">等待取样</div>
+
+          <div class="pipeline-box hidden" id="pipelineBox">
+            <strong>当前流程</strong>
+            <div id="pipelineList">暂无记录</div>
+          </div>
+        </section>
+      </aside>
+
+      <section class="right-panel">
+        <div class="panel workspace-panel">
+          <div class="workspace-header">
+            <div>
+              <h1>像素画布</h1>
+              <p id="pixelMeta">尚未生成</p>
+            </div>
+            <div class="workspace-tools">
+              <div class="zoom-readout">当前缩放：<strong id="zoomLabel">8x</strong></div>
+              <label class="toggle">
+                <input id="showGrid" type="checkbox" checked />
+                <span>显示格子</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="workspace-grid">
+            <div class="source-card">
+              <strong>原图 / 模板图</strong>
+              <div class="preview-shell">
+                <canvas id="sourceCanvas" width="320" height="320"></canvas>
+                <canvas id="sourceOverlayCanvas" width="320" height="320"></canvas>
+              </div>
+              <div class="pixel-info-card" id="pixelInfoCard">
+                <div class="pixel-info-head">
+                  <strong>像素信息</strong>
+                  <div class="pixel-info-actions">
+                    <span id="pixelLockState">悬停模式</span>
+                    <button id="removeLockedPixelBtn" class="ghost compact mini" type="button" disabled>去除像素</button>
+                  </div>
+                </div>
+                <div class="pixel-info-grid">
+                  <div><span>源坐标</span><strong id="sourceCoordValue">-</strong></div>
+                  <div><span>像素坐标</span><strong id="pixelCoordValue">-</strong></div>
+                  <div><span>颜色</span><strong id="pixelHexValue">-</strong></div>
+                  <div><span>RGB / A</span><strong id="pixelRgbValue">-</strong></div>
+                  <div><span>所属连通域</span><strong id="pixelDomainValue">未分类</strong></div>
+                  <div><span>域内同色</span><strong id="pixelSameColorValue">-</strong></div>
+                  <div><span>背景色差</span><strong id="pixelDistanceValue">-</strong></div>
+                  <div><span>提示</span><strong id="pixelHintValue">双击锁定，拖动画布解除</strong></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="result-card">
+              <strong>结果预览</strong>
+              <div class="workspace-shell" id="workspaceShell">
+                <div class="pixel-workspace" id="pixelWorkspace">
+                  <canvas id="resultCanvas" width="64" height="64"></canvas>
+                  <canvas id="gridCanvas" width="512" height="512"></canvas>
+                  <canvas id="hoverCanvas" width="512" height="512"></canvas>
+                </div>
+                <div class="lock-preview hidden" id="lockPreview">
+                  <div class="lock-preview-head">
+                    <strong>锁定像素</strong>
+                    <span id="lockPreviewMeta">跟随缩放变化</span>
+                  </div>
+                  <canvas id="lockPreviewCanvas" width="120" height="120"></canvas>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="action-bar">
+            <button id="pixelizeBtn" class="primary action-btn" type="button">转换</button>
+            <button id="segmentBtn" class="ghost action-btn" type="button" disabled>区分连通域</button>
+            <button id="undoPixelBtn" class="ghost action-btn" type="button" disabled>撤回上一步</button>
+            <button id="normalizePaletteBtn" class="ghost action-btn" type="button" disabled>标准色吸附</button>
+            <button id="normalizeBackgroundBtn" class="ghost action-btn" type="button" disabled>统一背景域</button>
+            <button id="removeSameColorBtn" class="ghost action-btn" type="button" disabled>去除相同色块</button>
+            <button id="clearBgBtn" class="ghost action-btn" type="button" disabled>去除背景域</button>
+            <button id="downloadPixelBtn" class="ghost action-btn" type="button" disabled>下载 PNG</button>
+          </div>
+        </div>
+
+        <p class="status" id="pixelStatus">等待导入图片</p>
+      </section>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+    <script src="/pixel.js?v=region-tools"></script>
+  </body>
+</html>

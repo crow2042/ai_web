@@ -51,7 +51,6 @@ function compactRecord(entry) {
   return {
     time: entry.time,
     visitor: entry.visitor,
-    requestMode: entry.requestMode,
     clientId: entry.clientId,
     model: entry.model,
     modelId: entry.modelId,
@@ -136,21 +135,10 @@ function requireAdmin(req, res) {
   return false;
 }
 
-function apiRequestMode(endpoint) {
-  const text = String(endpoint || "").toLowerCase();
-  return /\/images?\/edits?\/?$/.test(text) ? "edit" : "generation";
-}
-
 function publicApis(config) {
   return (config.apis || [])
     .filter((api) => api.enabled !== false)
-    .map((api) => ({
-      id: api.id,
-      name: api.name,
-      model: api.model,
-      size: api.size || "1024x1024",
-      requestMode: apiRequestMode(api.endpoint)
-    }));
+    .map((api) => ({ id: api.id, name: api.name, model: api.model, size: api.size || "1024x1024" }));
 }
 
 function ensureLlmApis(config) {
@@ -753,7 +741,6 @@ async function route(req, res) {
         await appendLog({
           time: startedAt,
           visitor,
-          requestMode: apiRequestMode(api.endpoint),
           clientId,
           model: api.name,
           modelId: api.id,
@@ -770,7 +757,6 @@ async function route(req, res) {
         await appendLog({
           time: startedAt,
           visitor,
-          requestMode: apiRequestMode(api.endpoint),
           clientId,
           model: api.name,
           modelId: api.id,
@@ -884,12 +870,12 @@ async function route(req, res) {
 
     if (req.method === "GET" && url.pathname === "/api/admin/records") {
       if (!requireAdmin(req, res)) return;
-      return sendJson(res, 200, { records: readRecords().slice(-120) });
+      return sendJson(res, 200, { records: readRecords() });
     }
 
     if (req.method === "GET" && url.pathname === "/api/admin/prompt-records") {
       if (!requireAdmin(req, res)) return;
-      return sendJson(res, 200, { records: readPromptRecords().slice(-120) });
+      return sendJson(res, 200, { records: readPromptRecords() });
     }
 
     if (req.method === "GET" && url.pathname === "/api/records") {
