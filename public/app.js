@@ -427,7 +427,9 @@ function renderRecords(records, listId = "recordsList") {
     list.innerHTML = '<div class="placeholder">暂无生成记录。</div>';
     return;
   }
-  records.forEach((record) => {
+  [...records]
+    .sort((a, b) => new Date(b.time || 0) - new Date(a.time || 0))
+    .forEach((record) => {
     const item = document.createElement("div");
     item.className = "record-item";
 
@@ -482,7 +484,7 @@ function renderRecords(records, listId = "recordsList") {
 
     item.append(meta, actions);
     list.append(item);
-  });
+    });
 }
 
 function updateRecordFilters(selectId, records) {
@@ -651,6 +653,44 @@ function makeReferencePreview(dataUrl) {
   });
 }
 
+async function importPendingImageTask() {
+  const raw = localStorage.getItem("pendingImageTask");
+  if (!raw) return;
+  localStorage.removeItem("pendingImageTask");
+
+  let task = null;
+  try {
+    task = JSON.parse(raw);
+  } catch {
+    return;
+  }
+
+  const prompt = String(task.prompt || "").trim();
+  if (prompt) {
+    $("promptInput").value = prompt;
+  }
+
+  const images = Array.isArray(task.images) ? task.images.slice(0, 9) : [];
+  state.references = [];
+  for (const [index, image] of images.entries()) {
+    const data = image?.data || image?.dataUrl || "";
+    if (!String(data).startsWith("data:image/")) continue;
+    state.references.push({
+      name: image.name || `参考图 ${index + 1}.png`,
+      data,
+      preview: await makeReferencePreview(data),
+    });
+  }
+
+  state.canClearReferences = false;
+  renderReferenceThumbs();
+  updateClearReferencesButton();
+  $("referenceNote").textContent = state.references.length
+    ? `已从 Prompt 优化器导入 ${state.references.length} 张参考图，顺序已保留。`
+    : "已从 Prompt 优化器导入提示词，未携带参考图。";
+  setStatus("statusText", "已从 Prompt 优化器导入内容，可继续选择模型和参数生成图片。");
+}
+
 
 function removeReference(index) {
   state.references.splice(index, 1);
@@ -714,5 +754,6 @@ $("modelSelect").addEventListener("change", updateModelHint);
 
 $("visitorName").value = state.visitor;
 showIdentityIfNeeded();
+importPendingImageTask().catch((error) => setStatus("statusText", error.message, true));
 loadModels().catch((error) => setStatus("statusText", error.message, true));
 loadUserRecords();

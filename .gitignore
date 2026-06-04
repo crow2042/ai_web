@@ -5,17 +5,24 @@ node_modules/
 data/config.json
 data/records.jsonl
 data/generations.jsonl
+data/prompt-records.jsonl
 data/generated/
+data/video-jobs/
 
 # Local deploy artifacts
 ai-image-site-deploy/
 ai-image-site-deploy.zip
+ai-image-site-update.zip
+.deploy-stage/
 download-test.png
 
 # Logs / temp
 *.log
 *.tmp
 *.bak
+$dst/
+server_restore_tmp/
+.codex-runtime/
 
 # OS / editor noise
 .DS_Store
