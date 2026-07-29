@@ -43,6 +43,11 @@
               <em>读取第 1 张图作为模板，后续整包复用处理流程</em>
             </label>
 
+            <div class="format-tip">
+              <strong>批量模式规范</strong>
+              <span>这里只支持 ZIP 压缩包。7z、RAR、ISO 等其他压缩格式请先解压后重新压缩为 ZIP 再导入。</span>
+            </div>
+
             <div class="zip-summary hidden" id="zipSummary">
               <strong id="zipName">未选择 ZIP</strong>
               <span id="zipMeta"></span>
@@ -50,11 +55,8 @@
 
             <div class="zip-action-box hidden" id="zipActionBox">
               <strong>ZIP 批处理</strong>
-              <p class="zip-action-note">先在模板图上完成处理流程，再覆盖整包并下载结果。</p>
-              <div class="zip-action-grid">
-                <button id="applyZipSideBtn" class="ghost compact" type="button" disabled>覆盖操作</button>
-                <button id="downloadZipSideBtn" class="primary compact" type="button" disabled>下载 ZIP 包</button>
-              </div>
+              <p class="zip-action-note">先在模板图上完成处理流程，再覆盖整包。下载统一使用下方操作区按钮。</p>
+              <button id="applyZipSideBtn" class="ghost compact zip-apply-btn" type="button" disabled>覆盖操作</button>
             </div>
           </div>
 

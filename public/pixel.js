@@ -1,4 +1,4 @@
-(() => {
+﻿(() => {
   const $ = (id) => document.getElementById(id);
   const TOLERANCE_SCALE = 10;
   const MAX_TOLERANCE_RAW = 1200;
@@ -77,6 +77,27 @@
     if (num >= 1024 * 1024) return `${(num / (1024 * 1024)).toFixed(2)} MB`;
     if (num >= 1024) return `${(num / 1024).toFixed(2)} KB`;
     return `${num} B`;
+  }
+
+  function isZipArchive(file) {
+    if (!file) return false;
+    const name = String(file.name || "").toLowerCase();
+    const type = String(file.type || "").toLowerCase();
+    return name.endsWith(".zip") || type === "application/zip" || type === "application/x-zip-compressed";
+  }
+
+  function isKnownArchiveButNotZip(file) {
+    if (!file) return false;
+    const name = String(file.name || "").toLowerCase();
+    return [".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".iso"].some((ext) => name.endsWith(ext));
+  }
+
+  function rejectUnsupportedArchive(file) {
+    const fileName = String(file?.name || "该文件");
+    $("zipInput").value = "";
+    $("zipSummary").classList.add("hidden");
+    setStatus("批量模式仅支持 ZIP 压缩包，请重新选择 ZIP 文件。", true);
+    window.alert(`${fileName} 不是可直接处理的 ZIP 压缩包。\n\nPixel 工具的批量模式目前只支持 ZIP。\n请先解压并重新压缩为 ZIP 后再导入。`);
   }
 
   function luminance(color) {
@@ -318,7 +339,7 @@
       return null;
     }
     if (!state.segmentation) {
-      setStatus(`\u8bf7\u5148\u70b9\u51fb“\u533a\u5206\u8fde\u901a\u57df”\uff0c\u518d\u6267\u884c${actionLabel}\u3002`, true);
+      setStatus(`\u8bf7\u5148\u70b9\u51fb鈥淺u533a\u5206\u8fde\u901a\u57df鈥漒uff0c\u518d\u6267\u884c${actionLabel}\u3002`, true);
       return null;
     }
     return state.segmentation;
@@ -679,8 +700,7 @@
 
   function disableActionButtons() {
     $("downloadPixelBtn").disabled = true;
-    $("downloadZipSideBtn").disabled = true;
-    $("undoPixelBtn").disabled = true;
+        $("undoPixelBtn").disabled = true;
     $("normalizePaletteBtn").disabled = true;
     $("normalizeBackgroundBtn").disabled = true;
     $("segmentBtn").disabled = true;
@@ -694,8 +714,7 @@
     const zipReady = state.mode === "zip" && !!state.batchOutputBlob;
     const zipCanApply = state.mode === "zip" && state.pipeline.length && state.batchEntries.length;
     $("downloadPixelBtn").disabled = state.mode === "zip" ? !zipReady : !hasCanvas || !state.outputBlob;
-    $("downloadZipSideBtn").disabled = !zipReady;
-    $("undoPixelBtn").disabled = !hasCanvas || state.history.length === 0;
+        $("undoPixelBtn").disabled = !hasCanvas || state.history.length === 0;
     $("normalizePaletteBtn").disabled = !hasCanvas;
     $("normalizeBackgroundBtn").disabled = !hasCanvas;
     $("segmentBtn").disabled = !hasCanvas;
@@ -762,10 +781,10 @@
     card.classList.remove("hidden");
     if (state.mode === "zip" && state.batchZipFile) {
       $("pixelFileName").textContent = state.batchZipFile.name;
-      $("pixelFileMeta").textContent = `${bytesLabel(state.batchZipFile.size)} · ZIP · ${state.batchEntries.length} 张`;
+      $("pixelFileMeta").textContent = `${bytesLabel(state.batchZipFile.size)} · ZIP · ${state.batchEntries.length} 张图片`;
     } else {
       $("pixelFileName").textContent = state.file.name;
-      $("pixelFileMeta").textContent = `${bytesLabel(state.file.size)} ? ${state.file.type || "image/*"}`;
+      $("pixelFileMeta").textContent = `${bytesLabel(state.file.size)} · ${state.file.type || "image/*"}`;
     }
   }
 
@@ -867,12 +886,19 @@
     clearCanvas(hoverCtx, hoverCanvas);
     disableActionButtons();
     $("pixelMeta").textContent = `原图 ${image.width} × ${image.height}`;
-    setStatus("图片已加载，可开始转换。", false);
+    setStatus("图片已加载，可以开始转换。", false);
     setPickStatus("等待取样");
     resetInteractiveState();
   }
 
   async function loadZipFile(file) {
+    if (!isZipArchive(file)) {
+      if (isKnownArchiveButNotZip(file)) {
+        rejectUnsupportedArchive(file);
+        return;
+      }
+      throw new Error("批量模式目前只支持 ZIP 压缩包。");
+    }
     if (!window.JSZip) throw new Error("当前环境未加载 ZIP 处理库");
     const zip = await JSZip.loadAsync(file);
     const entries = [];
@@ -1571,6 +1597,16 @@
   $("zipInput").addEventListener("change", async () => {
     const file = Array.from($("zipInput").files || [])[0];
     if (!file) return;
+    if (!isZipArchive(file)) {
+      if (isKnownArchiveButNotZip(file)) {
+        rejectUnsupportedArchive(file);
+        return;
+      }
+      $("zipInput").value = "";
+      setStatus("批量模式目前只支持 ZIP 压缩包。", true);
+      window.alert("当前选择的文件不是 ZIP 压缩包。\n\n请改为上传 .zip 文件。");
+      return;
+    }
     try {
       await loadZipFile(file);
     } catch (error) {
@@ -1615,8 +1651,7 @@
   $("removeLockedPixelBtn").addEventListener("click", removeLockedPixel);
   $("applyZipSideBtn").addEventListener("click", applyPipelineToZip);
   $("downloadPixelBtn").addEventListener("click", downloadOutput);
-  $("downloadZipSideBtn").addEventListener("click", downloadOutput);
-  $("showGrid").addEventListener("change", drawGrid);
+    $("showGrid").addEventListener("change", drawGrid);
 
   workspaceShell.addEventListener("wheel", onWheelZoom, { passive: false });
   workspaceShell.addEventListener("mousedown", beginDrag);

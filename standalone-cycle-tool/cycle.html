@@ -1,0 +1,186 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>动作循环提取工具</title>
+    <link rel="stylesheet" href="./cycle.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <strong>动作循环提取工具</strong>
+        <span>自动找循环峰值，预览确认后再裁切并导出 ZIP</span>
+      </div>
+      <nav>
+        <a href="../public/index.html">返回大厅</a>
+      </nav>
+    </header>
+
+    <main class="layout">
+      <aside class="left-panel">
+        <section class="panel settings-panel">
+          <h2>导入方式</h2>
+          <div class="upload-tabs">
+            <button id="zipTabBtn" class="primary compact" type="button">ZIP 导入</button>
+            <button id="imagesTabBtn" class="ghost compact" type="button">批量图片</button>
+          </div>
+
+          <div id="zipInputSection">
+            <label class="upload-zone">
+              <input id="zipInput" type="file" accept=".zip,application/zip" />
+              <strong>上传 ZIP 包</strong>
+              <em>支持从切帧结果 ZIP 中直接读取图片序列</em>
+            </label>
+          </div>
+
+          <div id="imagesInputSection" class="hidden">
+            <label class="upload-zone">
+              <input id="imagesInput" type="file" accept="image/*" multiple />
+              <strong>上传批量图片</strong>
+              <em>支持 PNG / JPG / JPEG / WEBP / BMP，多选后按文件名排序</em>
+            </label>
+          </div>
+
+          <div class="helper-card">
+            <strong>工作流说明</strong>
+            <ul class="summary-list">
+              <li>默认取第 1 张图作为起始动作帧</li>
+              <li>自动分析相似度峰值，避免切得过早</li>
+              <li>先预览检查，再确认裁切与打包导出</li>
+            </ul>
+          </div>
+
+          <div class="summary-card">
+            <strong>导入摘要</strong>
+            <div class="summary-list">
+              <span id="importName">未导入文件</span>
+              <span id="importMeta">等待导入动作帧</span>
+            </div>
+          </div>
+
+          <h2>分析设置</h2>
+          <label class="field">
+            <span>最短循环帧数</span>
+            <input id="minLoopFrames" type="number" min="2" max="240" step="1" value="8" />
+            <em class="field-note">会跳过太早的相似帧，降低误判首轮动作的概率。</em>
+          </label>
+
+          <label class="field">
+            <span>连续下降判定</span>
+            <input id="declineFrames" type="number" min="1" max="8" step="1" value="2" />
+            <em class="field-note">相似度连续下降多少帧后，回取前一个峰值作为循环终点。</em>
+          </label>
+
+          <label class="field">
+            <span>预览帧率</span>
+            <select id="playbackFps">
+              <option value="6">6 FPS</option>
+              <option value="8" selected>8 FPS</option>
+              <option value="10">10 FPS</option>
+              <option value="12">12 FPS</option>
+              <option value="16">16 FPS</option>
+            </select>
+          </label>
+
+          <div class="hint-grid">
+            <div class="metric">
+              <span>分析终点</span>
+              <strong id="cutFrameMetric">-</strong>
+            </div>
+            <div class="metric">
+              <span>相似度峰值</span>
+              <strong id="similarityMetric">-</strong>
+            </div>
+            <div class="metric">
+              <span>输出帧数</span>
+              <strong id="outputFramesMetric">-</strong>
+            </div>
+            <div class="metric">
+              <span>已删帧数</span>
+              <strong id="removedFramesMetric">0</strong>
+            </div>
+          </div>
+
+          <div class="keyboard-note">
+            预览时支持：左右方向键切帧、鼠标滚轮切帧、空格播放 / 暂停。
+          </div>
+        </section>
+      </aside>
+
+      <section class="right-panel">
+        <div class="panel workspace-panel">
+          <div class="workspace-header">
+            <div>
+              <h1>循环预览</h1>
+              <p id="analysisSummary">等待导入动作帧并开始分析</p>
+            </div>
+            <div class="workspace-tools">
+              <button id="analyzeBtn" class="primary compact" type="button" disabled>自动分析循环</button>
+              <button id="resetTrimBtn" class="ghost compact" type="button" disabled>重置删帧</button>
+            </div>
+          </div>
+
+          <div class="workspace-grid">
+            <div class="preview-card">
+              <strong>动作预览</strong>
+              <div class="preview-shell" id="previewShell">
+                <div class="preview-stage">
+                  <img id="mainPreview" alt="动作帧预览" />
+                </div>
+                <div class="preview-overlay">
+                  <span class="frame-badge" id="frameBadge">未分析</span>
+                  <span class="play-badge" id="playBadge">暂停</span>
+                </div>
+              </div>
+
+              <div class="preview-controls">
+                <div class="spacer"></div>
+                <div class="control-cluster">
+                  <button id="prevFrameBtn" class="ghost compact" type="button" disabled>上一帧</button>
+                  <button id="playPauseBtn" class="primary compact" type="button" disabled>播放</button>
+                  <button id="nextFrameBtn" class="ghost compact" type="button" disabled>下一帧</button>
+                </div>
+                <button id="setEndFrameBtn" class="ghost compact" type="button" disabled>设为终点</button>
+                <button id="removeFrameBtn" class="danger compact" type="button" disabled>删除当前帧</button>
+                <button id="exportZipBtn" class="ghost compact" type="button" disabled>导出 ZIP</button>
+              </div>
+            </div>
+
+            <div class="compare-stack">
+              <div class="compare-card">
+                <strong>首尾帧对比</strong>
+                <div class="compare-grid">
+                  <div class="compare-frame"><img id="firstFramePreview" alt="首帧预览" /></div>
+                  <div class="compare-frame"><img id="lastFramePreview" alt="尾帧预览" /></div>
+                </div>
+                <div class="compare-meta">
+                  <span id="firstFrameMeta">首帧：-</span>
+                  <span id="lastFrameMeta">尾帧：-</span>
+                </div>
+              </div>
+
+              <div class="timeline-card">
+                <strong>循环帧时间线</strong>
+                <div class="timeline-strip" id="timelineStrip"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="action-bar">
+            <button id="confirmTrimBtn" class="primary action-btn" type="button" disabled>确认当前循环并导出 ZIP</button>
+            <button id="reAnalyzeBtn" class="ghost action-btn" type="button" disabled>重新分析</button>
+            <button id="restoreFrameBtn" class="ghost action-btn" type="button" disabled>恢复当前帧</button>
+            <button id="restoreAllBtn" class="ghost action-btn" type="button" disabled>恢复全部删帧</button>
+            <button id="selectPeakBtn" class="ghost action-btn" type="button" disabled>跳到分析峰值帧</button>
+          </div>
+        </div>
+
+        <p class="status" id="cycleStatus">等待导入动作帧</p>
+      </section>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+    <script src="./cycle.js"></script>
+  </body>
+</html>
